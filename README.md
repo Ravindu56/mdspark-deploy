@@ -1,0 +1,78 @@
+# mdspark-deploy
+
+Deployment and experiment repository for MDSpark. It turns the published framework and predictor images into running clusters on **Docker/Swarm** (the evaluated EC6070 baseline) and **Kubernetes** (the extension track), and it runs the experiment grid. It contains no framework source code.
+
+> **Status: specification only.** Development starts after the Python prototype ([Multi-diver-spark-architecture-prototype](https://github.com/Ravindu56/Multi-diver-spark-architecture-prototype)) is finished and tagged. The full design lives in the [MDSpark base specification](https://github.com/Ravindu56/mdspark-framework/blob/main/docs/specs/mdspark-base-spec.md), §6 and §8.
+
+## Where this repo fits
+
+| Repository | Role |
+| --- | --- |
+| [mdspark-framework](https://github.com/Ravindu56/mdspark-framework) | Coordinator, drivers, sync, allocator; owns all contracts |
+| [mdspark-predictor](https://github.com/Ravindu56/mdspark-predictor) | Resource-demand prediction service |
+| **mdspark-deploy** (this repo) | Stacks, charts, observability and experiments |
+
+This repo consumes images and contracts; it never imports framework code. `COMPATIBILITY.md` lists every tested framework × predictor × deploy version combination.
+
+## Planned layout
+
+```text
+mdspark-deploy/
+├── docker/
+│   ├── compose/         single-host dev stack (coordinator, N drivers, predictor, NFS, Prometheus)
+│   └── swarm/           multi-node stack files, node labels, NFS volume definition
+├── k8s/
+│   ├── cluster/         k3s install notes for 2–3 lab servers
+│   ├── crds/            MultiDriverJob CRD (generated from contract C2)
+│   └── charts/mdspark/  Helm chart: operator, predictor, RBAC, storage, dashboards
+├── observability/       Prometheus scrape config, Grafana dashboards (contract C4)
+├── experiments/
+│   ├── matrices/        experiment grids as YAML
+│   ├── run.sh           expands a matrix into job specs and submits them
+│   └── results/         run records (git-ignored; archived per release)
+├── datasets/            generators and checksums for synthetic datasets
+└── COMPATIBILITY.md
+```
+
+## Deployment targets
+
+| Concern | Docker / Swarm (baseline) | Kubernetes (extension) |
+| --- | --- | --- |
+| Job submission | `mdspark run job.yaml` | `kubectl apply` of a `MultiDriverJob` |
+| Process launch | `mpirun` from a launcher service, using a hostfile built from Swarm DNS | Volcano Job with the `mpi` plugin (SSH + per-task host files) |
+| Gang start | Coordinator waits for N registrations | Volcano PodGroup with minMember = N |
+| Shared storage | NFS volume (default) or MinIO via `s3a://` | ReadWriteMany PVC via NFS provisioner, or MinIO |
+| Resource limits | `deploy.resources.limits` per replica | Pod requests/limits set by the allocator |
+| Metrics | Prometheus + Grafana containers | kube-prometheus-stack |
+
+Images run `sshd` with a shared key and a non-root user, because Open MPI's `mpirun` starts ranks over SSH.
+
+## Experiments
+
+Baselines: **B0** prototype (frozen tag), **B1** single-driver Spark, **B2** multi-driver without sync or prediction, **F** full MDSpark.
+
+Proposed grid: drivers {1, 2, 4, 8} × data {100 MB, 1 GB, 5 GB} × workload {WordCount, K-Means, LogReg} × sync {Allreduce, PS, FedAvg}, 3 repetitions each.
+
+A run counts as valid only if:
+
+- scaling results use at least two physical hosts (co-located VMs are development runs only);
+- resource limits were enforced and read back from the container runtime into the run record;
+- all hosts are clock-synchronised (chrony);
+- the dataset has a fixed seed and recorded checksum;
+- the run record carries the framework, predictor and deploy versions.
+
+## CI
+
+hadolint, `docker compose config` validation, `helm lint` + `helm template | kubeconform`, and a smoke job that runs a 2-driver WordCount on the compose stack.
+
+## Contributing
+
+`main` is protected. Use short-lived `feat/`, `fix/` or `exp/` branches, Conventional Commits, and a review from the other team member. Record every tested version combination in `COMPATIBILITY.md`.
+
+## Project
+
+Part of the EC6070 research project *Resource Analysis and Optimization for Big Data Analytics in Cloud Environments*, Department of Computer Engineering, University of Jaffna. Students: Dayarathna D.D.R.N. (2022E033), Lawanya M.A.S. (2022E090). Supervisor: Dr. J. Jananie.
+
+## License
+
+[Apache License 2.0](LICENSE)
