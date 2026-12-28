@@ -61,6 +61,8 @@ experiments/run.py experiments/matrices/m3-scaling.yaml
 bin/summarize-records.py experiments/results/m3-scaling/runs.jsonl > summary.csv
 ```
 
+`B3` runs the same jobs on ordinary Spark, in the containers of the drivers. The column `speedup_over_spark` compares each configuration with it, at the same number and size of containers. It uses the processing time. Do not compare `startup_s` or `total_s` with `B3`: its startup includes starting the Spark cluster itself, which a permanent cluster would not need.
+
 The scaling grid also runs one driver with the resources of 2 and of 4 drivers (`B1-total2`, `B1-total4`). `B1-total4` needs one node with 8 free CPUs and 12 GiB of free memory. These runs come last, so if no node has that much room, the runner stops only after all others are done.
 
 The runner continues where it stopped if you start it again. It refuses to run with uncommitted changes, because the records would not name a version. Keep the manager awake during a long experiment, for example with `systemd-inhibit`.
