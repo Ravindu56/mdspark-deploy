@@ -21,7 +21,7 @@ export DEPLOY_VERSION NODE
 export DRIVERS="${DRIVERS:-4}" DRIVER_CPUS="${DRIVER_CPUS:-2}"
 export DRIVER_MEMORY_MIB="${DRIVER_MEMORY_MIB:-1024}"
 export DRIVER_HEAP_MIB="${DRIVER_HEAP_MIB:-$((DRIVER_MEMORY_MIB / 2))}"
-export INPUT_DIR="${INPUT_DIR:-$root/datasets/data}" KEY_DIR="$here/.key"
+export INPUT_DIR="${INPUT_DIR:-$root/datasets/data}" KEY_DIR="$here/.key/job"
 DRIVER_HOSTS="$(for i in $(seq "$DRIVERS"); do echo "mdspark-driver-$i"; done | paste -sd,)"
 export DRIVER_HOSTS
 
@@ -33,9 +33,13 @@ case "$command" in
   up)
     [ -d "$INPUT_DIR" ] || { echo "no datasets in $INPUT_DIR; see datasets/README.md" >&2; exit 1; }
     if [ ! -f "$KEY_DIR/id" ]; then
-      install -d -m 700 "$KEY_DIR.new"
-      ssh-keygen -q -t ed25519 -N '' -C mdspark-stack -f "$KEY_DIR.new/id"
-      mv "$KEY_DIR.new" "$KEY_DIR"
+      # Containers read the key as UID 1000, which may differ from this user. So the key itself is
+      # readable by everyone, inside a folder that only this user can enter.
+      install -d -m 700 "$here/.key"
+      install -d -m 755 "$KEY_DIR"
+      ssh-keygen -q -t ed25519 -N '' -C mdspark-stack -f "$KEY_DIR/id.new"
+      chmod 644 "$KEY_DIR/id.new"
+      mv "$KEY_DIR/id.new" "$KEY_DIR/id"
     fi
     compose up -d --build --wait nfs predictor
     # Creating a driver mounts the NFS volumes, so the server must run by now. Some versions of
