@@ -1,0 +1,7 @@
+datasets/data/
+docker/compose/.key*/
+experiments/results/
+__pycache__/
+.venv/
+.idea/
+.vscode/

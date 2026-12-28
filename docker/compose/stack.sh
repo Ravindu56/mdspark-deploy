@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# The development stack on this host:
+#   stack.sh up               starts the NFS server, the predictor and the drivers
+#   stack.sh run ARGS...      runs a job, for example: run --workload wordcount --input ...
+#   stack.sh results          prints the run records of all jobs
+#   stack.sh down             stops everything; keeps the results
+#   stack.sh down --volumes   stops everything and deletes the results
+#   stack.sh compose ARGS...  any other docker compose command
+#
+# Settings: DRIVERS (4), DRIVER_CPUS (2), DRIVER_MEMORY_MIB (1024), DRIVER_HEAP_MIB (half of that),
+# NFS_PORT (12049), INPUT_DIR (datasets/data). Use the same values for `up` and `run`.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+. "$root/versions.env"
+
+export FRAMEWORK_TAG="${FRAMEWORK_COMMIT::12}" PREDICTOR_TAG="${PREDICTOR_COMMIT::12}"
+DEPLOY_VERSION="$(git -C "$root" describe --always --dirty --abbrev=12)"
+NODE="$(hostname)"
+export DEPLOY_VERSION NODE
+export DRIVERS="${DRIVERS:-4}" DRIVER_CPUS="${DRIVER_CPUS:-2}"
+export DRIVER_MEMORY_MIB="${DRIVER_MEMORY_MIB:-1024}"
+export DRIVER_HEAP_MIB="${DRIVER_HEAP_MIB:-$((DRIVER_MEMORY_MIB / 2))}"
+export INPUT_DIR="${INPUT_DIR:-$root/datasets/data}" KEY_DIR="$here/.key"
+DRIVER_HOSTS="$(for i in $(seq "$DRIVERS"); do echo "mdspark-driver-$i"; done | paste -sd,)"
+export DRIVER_HOSTS
+
+compose() { docker compose --progress quiet -f "$here/compose.yml" "$@"; }
+
+command="${1:-}"
+[ $# -eq 0 ] || shift
+case "$command" in
+  up)
+    [ -d "$INPUT_DIR" ] || { echo "no datasets in $INPUT_DIR; see datasets/README.md" >&2; exit 1; }
+    if [ ! -f "$KEY_DIR/id" ]; then
+      install -d -m 700 "$KEY_DIR.new"
+      ssh-keygen -q -t ed25519 -N '' -C mdspark-stack -f "$KEY_DIR.new/id"
+      mv "$KEY_DIR.new" "$KEY_DIR"
+    fi
+    compose up -d --build --wait nfs predictor
+    compose up -d driver
+    ;;
+  run) compose run --rm -T coordinator coordinator run "$@" < /dev/null ;;
+  results) compose run --rm -T coordinator \
+    find /data/results -name runs.jsonl -exec cat {} + < /dev/null ;;
+  down) compose --profile job down --timeout 2 "$@" ;;
+  compose) compose "$@" ;;
+  *) sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+esac

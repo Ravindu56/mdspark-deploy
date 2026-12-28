@@ -1,0 +1,77 @@
+# Development stack on one host: NFS server, predictor, N drivers, and a coordinator per job.
+# Start it with docker/compose/stack.sh, which sets the variables. Results from this stack are
+# development runs, because all drivers share one machine (spec §6.2).
+name: mdspark
+
+x-rank: &rank
+  init: true
+  volumes:
+    - ${INPUT_DIR:?}:/data/input:ro
+    - ${KEY_DIR:?}:/run/secrets/mdspark-ssh:ro
+    - shared:/data/shared
+    - results:/data/results
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  nfs:
+    build: ../nfs
+    image: mdspark-nfs
+    init: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, DAC_READ_SEARCH, FOWNER, SETGID, SETUID, SYS_RESOURCE]
+    volumes: ["nfs-data:/export"]
+    # The kernel of the host mounts the volumes, so the port is needed there, and only there.
+    ports: ["127.0.0.1:${NFS_PORT:-12049}:2049"]
+
+  predictor:
+    image: ghcr.io/ravindu56/mdspark-predictor:${PREDICTOR_TAG:?}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  driver:
+    <<: *rank
+    image: ghcr.io/ravindu56/mdspark-driver:${FRAMEWORK_TAG:?}
+    depends_on:
+      nfs: { condition: service_healthy }
+    environment:
+      MDSPARK_NODE: ${NODE:?}
+      MDSPARK_REQUESTED_CPU: ${DRIVER_CPUS:?}
+      MDSPARK_REQUESTED_MEMORY_MIB: ${DRIVER_MEMORY_MIB:?}
+    deploy:
+      replicas: ${DRIVERS:?}
+      resources:
+        limits: { cpus: "${DRIVER_CPUS}", memory: "${DRIVER_MEMORY_MIB}m" }
+    memswap_limit: ${DRIVER_MEMORY_MIB}m # equal to the memory limit: no swap
+
+  coordinator:
+    <<: *rank
+    image: ghcr.io/ravindu56/mdspark-coordinator:${FRAMEWORK_TAG}
+    profiles: [job]
+    environment:
+      MDSPARK_DRIVER_HOSTS: ${DRIVER_HOSTS:?}
+      MDSPARK_PREDICTOR_VERSION: ${PREDICTOR_TAG}
+      MDSPARK_DEPLOY_VERSION: ${DEPLOY_VERSION:?}
+      SPARK_DRIVER_MEMORY: ${DRIVER_HEAP_MIB:?}m
+      SLOTS_OVERRIDE: ${DRIVER_CPUS}
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 1g }
+
+volumes:
+  nfs-data:
+  shared: &nfs
+    driver: local
+    driver_opts:
+      type: nfs
+      # Version 4.0: with 4.1, Linux 7.0 clients get "Remote I/O error" from this server when they
+      # list a folder. soft: if the server is gone, a job fails instead of hanging.
+      o: addr=127.0.0.1,port=${NFS_PORT:-12049},vers=4.0,soft,timeo=100
+      device: ":/shared"
+  results:
+    <<: *nfs
+    driver_opts:
+      type: nfs
+      o: addr=127.0.0.1,port=${NFS_PORT:-12049},vers=4.0,soft,timeo=100
+      device: ":/results"
