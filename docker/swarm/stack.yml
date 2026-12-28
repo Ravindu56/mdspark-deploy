@@ -1,0 +1,70 @@
+# The part of the stack that Swarm runs: the predictor on the manager, and N drivers spread over the
+# nodes with the label mdspark.driver=true. Deploy it with docker/swarm/stack.sh, which sets the
+# variables. The NFS server and the coordinator are in manager.yml.
+#
+# Swarm cannot limit swap, so swap must be off on every node. `stack.sh check` looks at that.
+services:
+  predictor:
+    image: ghcr.io/ravindu56/mdspark-predictor:${PREDICTOR_TAG:?}
+    read_only: true
+    cap_drop: [ALL]
+    networks: [ranks]
+    deploy:
+      placement: { constraints: [node.role == manager] }
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+
+  driver:
+    image: ghcr.io/ravindu56/mdspark-driver:${FRAMEWORK_TAG:?}
+    init: true
+    cap_drop: [ALL]
+    networks: [ranks]
+    environment:
+      MDSPARK_NODE: "{{.Node.Hostname}}"
+      MDSPARK_REQUESTED_CPU: "${DRIVER_CPUS:?}"
+      MDSPARK_REQUESTED_MEMORY_MIB: "${DRIVER_MEMORY_MIB:?}"
+    secrets:
+      - { source: ssh-key, target: /run/secrets/mdspark-ssh/id, mode: 0444 }
+    volumes:
+      - shared:/data/shared
+      - results:/data/results
+    deploy:
+      replicas: ${DRIVERS:?}
+      placement:
+        constraints: [node.labels.mdspark.driver == true]
+        max_replicas_per_node: ${DRIVERS_PER_NODE:?}
+      # Swarm places a driver only where this much is still free.
+      resources:
+        limits: { cpus: "${DRIVER_CPUS}", memory: "${DRIVER_MEMORY_MIB}M" }
+        reservations: { cpus: "${DRIVER_CPUS}", memory: "${DRIVER_MEMORY_MIB}M" }
+      update_config: { parallelism: 0 } # all at once
+      # A driver that failed must stay down, or the next job would hide the failure.
+      restart_policy: { condition: none }
+
+networks:
+  ranks:
+    external: true
+    name: mdspark
+
+secrets:
+  ssh-key:
+    external: true
+    name: ${SSH_SECRET:?}
+
+volumes:
+  # The address is part of the names, because an existing volume keeps its old address.
+  shared:
+    name: mdspark-shared-${NFS_ADDR:?}
+    driver: local
+    driver_opts:
+      type: nfs
+      # See docker/compose/compose.yml for the reasons for vers=4.0 and soft.
+      o: addr=${NFS_ADDR},port=${NFS_PORT:?},vers=4.0,soft,timeo=100
+      device: ":/shared"
+  results:
+    name: mdspark-results-${NFS_ADDR}
+    driver: local
+    driver_opts:
+      type: nfs
+      o: addr=${NFS_ADDR},port=${NFS_PORT},vers=4.0,soft,timeo=100
+      device: ":/results"

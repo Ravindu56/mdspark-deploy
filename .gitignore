@@ -1,5 +1,6 @@
 datasets/data/
-docker/compose/.key*/
+docker/*/.key*/
+docker/swarm/swarm.env
 experiments/results/
 __pycache__/
 .venv/

@@ -14,7 +14,14 @@ jobs:
       - run: shellcheck -x -e SC1091 bin/*.sh docker/*/*.sh
       - run: docker run --rm -i hadolint/hadolint:v2.12.0-debian < docker/nfs/Dockerfile
       - run: INPUT_DIR=/tmp docker/compose/stack.sh compose --profile job config --quiet
+      - run: docker/swarm/stack.sh config
+        env:
+          SWARM_ENV: docker/swarm/swarm.env.example
+          INPUT_DIR: /tmp
       - run: python3 datasets/generate.py medium /tmp/data
+      - run: |
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q -r requirements.txt
+          /tmp/venv/bin/python -m unittest discover tests
   gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

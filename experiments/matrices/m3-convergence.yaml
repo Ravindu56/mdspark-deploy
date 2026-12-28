@@ -1,0 +1,20 @@
+# Time and iterations until each synchronisation mode converges, and the quality of the model.
+id: m3-convergence
+repeat: 3
+pilot: true
+timeout_s: 3600
+cooldown_s: 15
+driver: { cpus: 2, memory_mib: 3072, heap_mib: 2048 }
+coordinator: { heap_mib: 512 }
+drivers: [4]
+sizes: [100mb]
+workloads:
+  kmeans: { file: blobs.csv, args: { k: 4, max-iter: 100, tol: 0.0001 } }
+  logreg: { file: classes.csv, args: { lr: 0.5, max-iter: 100, tol: 0.0001 } }
+configurations:
+  B1: { drivers: [1] }
+  B2: { args: { sync: none } }
+  F-allreduce: {}
+  F-ps-1: { args: { sync: parameter-server, staleness-bound: 1 } }
+  F-ps-3: { args: { sync: parameter-server, staleness-bound: 3 } }
+  F-fedavg-5: { args: { sync: fedavg, local-steps: 5 } }

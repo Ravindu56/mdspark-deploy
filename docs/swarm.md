@@ -1,0 +1,78 @@
+# The stack on several hosts
+
+A Docker Swarm of 2 or 3 machines. The drivers run as a Swarm service on the nodes that you choose. The manager also runs the NFS server and the coordinator of each job.
+
+> **Not run yet.** This stack was written before it was tried on a cluster. Start with [the smoke test](#first-run) and expect to debug.
+
+## Prepare the hosts
+
+On every host, once:
+
+1. Install Docker Engine 25 or later, and `nfs-common` (Debian, Ubuntu). The kernel of each host mounts the NFS volumes.
+2. Switch swap off for the time of the experiments: `sudo swapoff -a`. Swarm cannot limit swap, and a driver that swaps becomes slow instead of failing.
+3. Install `chrony`, so that the clocks agree.
+4. Open these ports between the hosts, and to nobody else: 2377/tcp, 7946/tcp and udp, 4789/udp (Swarm) and 2049/tcp to the manager (NFS).
+
+The NFS server trusts the addresses in `NFS_CLIENTS`, and traffic is not encrypted. Use it only in a network that you trust.
+
+Then create the Swarm. On the manager:
+
+```bash
+docker swarm init --advertise-addr <address of the manager>
+docker swarm join-token worker          # prints the command for the other hosts
+docker node ls
+docker node update --label-add mdspark.driver=true <node>    # for each node that runs drivers
+```
+
+Do not give the manager this label if it should run only the coordinator. This keeps the NFS server and the coordinator away from the measured drivers, but it needs one more host.
+
+## Start the stack
+
+On the manager:
+
+```bash
+cp docker/swarm/swarm.env.example docker/swarm/swarm.env     # then adapt the addresses
+pip install -r requirements.txt                              # in a virtual environment
+bin/build-images.sh
+docker/swarm/distribute.sh                                   # copies the driver image to the nodes
+python3 datasets/generate.py small datasets/data/small
+docker/swarm/stack.sh up
+docker/swarm/stack.sh check                                  # swap, clocks and SSH on every node
+```
+
+`docker/swarm/stack.sh` without arguments lists all commands and settings.
+
+## First run
+
+```bash
+docker/swarm/stack.sh run --workload kmeans --k 4 \
+  --input /data/input/small/blobs.csv --output /data/results/demo
+experiments/run.py experiments/matrices/m3-smoke.yaml        # each configuration once
+```
+
+One machine is enough to try this: a Swarm can have a single node. Such runs are development runs.
+
+## Experiments
+
+```bash
+python3 datasets/generate.py --record 100mb datasets/data/100mb    # commit datasets/checksums.md5
+python3 datasets/generate.py --record 1gb datasets/data/1gb
+experiments/run.py experiments/matrices/m3-scaling.yaml --plan
+experiments/run.py experiments/matrices/m3-scaling.yaml
+bin/summarize-records.py experiments/results/m3-scaling/runs.jsonl > summary.csv
+```
+
+The runner continues where it stopped if you start it again. It refuses to run with uncommitted changes, because the records would not name a version. Keep the manager awake during a long experiment, for example with `systemd-inhibit`.
+
+`summarize-records.py` leaves out runs that are not valid by §6.2 of the specification and says why. For runs on one machine, add `--min-hosts 1`.
+
+## Where to look when something fails
+
+| Symptom | Look at |
+| --- | --- |
+| `only N of M drivers are running` | The table above the message. "no suitable node" means too little free CPU or memory for the reservation, or a missing label |
+| A driver is rejected with a mount error | `nfs-common` on that node, port 2049, and `NFS_CLIENTS` |
+| `driver '...' did not answer` | Port 4789/udp between the hosts; `docker service logs mdspark_driver` |
+| The job starts but hangs in the first exchange | Open MPI uses a wrong interface: compare `SWARM_SUBNET` with `docker network inspect mdspark` |
+| `No such image` | `docker/swarm/distribute.sh` |
+| The log of one run | `experiments/results/<id>/logs/` |

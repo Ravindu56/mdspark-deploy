@@ -1,0 +1,20 @@
+# Every configuration once with little data, to test the stack and the runner. No measurement.
+id: m3-smoke
+repeat: 1
+pilot: false
+timeout_s: 300
+cooldown_s: 2
+driver: { cpus: 2, memory_mib: 1024, heap_mib: 512 }
+coordinator: { heap_mib: 512 }
+drivers: [2]
+sizes: [small]
+workloads:
+  kmeans: { file: blobs.csv, args: { k: 4, max-iter: 5, tol: 0 } }
+  logreg: { file: classes.csv, args: { lr: 0.5, max-iter: 5, tol: 0 } }
+  wordcount: { file: words.txt }
+configurations:
+  B1: { drivers: [1] }
+  B2: { args: { sync: none } }
+  F-allreduce: { workloads: [kmeans, logreg] }
+  F-ps: { workloads: [kmeans, logreg], args: { sync: parameter-server, staleness-bound: 1 } }
+  F-fedavg: { workloads: [kmeans, logreg], args: { sync: fedavg, local-steps: 5, max-iter: 1 } }
