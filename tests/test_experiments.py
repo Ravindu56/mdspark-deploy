@@ -26,8 +26,8 @@ def matrix(name):
     return yaml.safe_load((ROOT / "experiments" / "matrices" / f"{name}.yaml").read_text())
 
 
-def record(configuration, repetition, processing_ms, drivers=2, pilot=False, enforced_cpu=2):
-    limits = {"cpu": 2, "memory_mib": 1024}
+def record(configuration, repetition, processing_ms, drivers=2, pilot=False, enforced_cpu=None, scale=1):
+    limits = {"cpu": 2 * scale, "memory_mib": 1024 * scale}
     return {
         "schema_version": 1, "run_id": f"{configuration}-{repetition}",
         "written_at": "2026-12-28T12:00:00Z", "outcome": "succeeded", "error": None,
@@ -45,7 +45,7 @@ def record(configuration, repetition, processing_ms, drivers=2, pilot=False, enf
         "result": {"converged": True, "iterations": 1, "objective": 1.0},
         "drivers": [
             {"rank": r + 1, "host": f"node-{r}", "rows": 5, "cores": 2, "heap_mib": 512,
-             "requested": limits, "enforced": {**limits, "cpu": enforced_cpu},
+             "requested": limits, "enforced": {**limits, "cpu": enforced_cpu or limits["cpu"]},
              "usage": {"samples": 1, "cpu_cores_mean": 1.0, "cpu_cores_p95": 1.0,
                        "memory_mib_p95": 512.0, "memory_mib_peak": 512.0, "oom_kills": 0}}
             for r in range(drivers)
@@ -67,17 +67,26 @@ class RunnerTest(unittest.TestCase):
 
     def test_order_and_options_of_the_scaling_grid(self):
         runs = run.expand(matrix("m3-scaling"))
-        # 3 cases with one driver and 9 each with 2 and 4, for 2 sizes, a pilot and 3 repetitions.
-        self.assertEqual(len(runs), (3 + 9 + 9) * 2 * 4)
+        # 3 cases for each of the 3 sizes of a single driver, and 9 each with 2 and 4 drivers, for
+        # 2 sizes of data, a pilot and 3 repetitions.
+        self.assertEqual(len(runs), (3 * 3 + 9 + 9) * 2 * 4)
         deployments = [r.deployment for r in runs]
         changes = sum(a != b for a, b in zip(deployments, deployments[1:]))
-        self.assertEqual(changes, 2)
+        self.assertEqual(changes, 4)
         self.assertEqual({r.repetition for r in runs[:6]}, {0})
         fedavg = next(r for r in runs if r.key == "F-fedavg/kmeans/1gb/4d")
         options = fedavg.options
         self.assertEqual(options[options.index("--max-iter") + 1], "4")
         words = next(r for r in runs if r.key == "B2/wordcount/1gb/4d")
         self.assertNotIn("--sync", words.options)
+
+    def test_large_single_drivers_have_the_resources_of_several(self):
+        runs = run.expand(matrix("m3-scaling"))
+        of = {r.key.split("/")[0] + r.key[-2:]: r.deployment for r in runs}
+        for drivers in (2, 4):
+            one, several = of[f"B1-total{drivers}1d"], of[f"F-allreduce{drivers}d"]
+            for limit in ("cpus", "memory_mib", "heap_mib"):
+                self.assertEqual(getattr(one, limit), drivers * getattr(several, limit))
 
     def test_finished_runs_are_skipped_and_failed_ones_on_request(self):
         runs = run.expand(matrix("m3-smoke"))
@@ -104,6 +113,14 @@ class SummaryTest(unittest.TestCase):
         self.assertAlmostEqual(f["sync_share"], 0.25)
         self.assertEqual(f["cpu_used_share"], 0.5)
         self.assertEqual(len(rejected), 1)
+
+    def test_speedup_against_a_single_driver_with_equal_resources(self):
+        runs = [record("B1", 1, 4000.0, drivers=1), record("B1-total2", 1, 3000.0, 1, scale=2),
+                record("F", 1, 2000.0), record("F-large", 1, 1000.0, drivers=4)]
+        rows = {r["configuration"]: r for r in summary.summarise(runs, min_hosts=2)[0]}
+        self.assertEqual((rows["F"]["cpus"], rows["F"]["memory_mib"]), (4, 2048))
+        self.assertEqual((rows["F"]["speedup"], rows["F"]["speedup_equal_total"]), (2.0, 1.5))
+        self.assertIsNone(rows["F-large"]["speedup_equal_total"])
 
     def test_runs_on_too_few_hosts_are_left_out(self):
         one_host = record("F", 1, 1000.0)

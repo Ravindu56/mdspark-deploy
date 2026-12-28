@@ -5,8 +5,9 @@
 
 Every value is the median over the repetitions. Times also have their smallest and largest value.
 Pilots and failed runs are left out; invalid runs are left out and named on stderr. The metrics are
-those of the specification (§8). Speed-up compares the processing time with configuration B1 of the
-same workload and size.
+those of the specification (§8). `speedup` compares the processing time with configuration B1 of the
+same workload and size, and `speedup_equal_total` with the single driver (B1 or B1-...) that has as
+many CPUs and as much memory as all drivers of the row together.
 """
 import argparse
 import csv
@@ -73,6 +74,8 @@ def summarise(runs, min_hosts=1, datasets=None):
             "drivers": len(group[0]["drivers"]),
             "hosts": max(len({d["host"] for d in run["drivers"]}) for run in group),
             "runs": len(group),
+            "cpus": sum(d["requested"]["cpu"] for d in group[0]["drivers"]),
+            "memory_mib": sum(d["requested"]["memory_mib"] for d in group[0]["drivers"]),
         }
         for metric in values[0]:
             row[metric] = median(v[metric] for v in values)
@@ -86,9 +89,16 @@ def summarise(runs, min_hosts=1, datasets=None):
     single = {
         (r["workload"], r["size"]): r["processing_s"] for r in rows if r["configuration"] == "B1"
     }
+    resources = ("workload", "size", "cpus", "memory_mib")
+    equal = {
+        tuple(r[k] for k in resources): r["processing_s"]
+        for r in rows if r["configuration"].split("-")[0] == "B1"
+    }
     for row in rows:
         base = single.get((row["workload"], row["size"]))
         row["speedup"] = base / row["processing_s"] if base else None
+        base = equal.get(tuple(row[k] for k in resources))
+        row["speedup_equal_total"] = base / row["processing_s"] if base else None
     order = ("workload", "size", "configuration", "drivers")
     return sorted(rows, key=lambda r: tuple(r[k] for k in order)), rejected
 

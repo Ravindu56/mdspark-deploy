@@ -74,7 +74,7 @@ Images run `sshd` with a shared key and a non-root user, because Open MPI's `mpi
 
 `experiments/matrices/` holds the grids: `m3-smoke` (a test), `m3-scaling` and `m3-convergence`.
 
-Baselines: **B0** prototype (frozen tag), **B1** single-driver Spark, **B2** multi-driver without sync or prediction, **F** full MDSpark.
+Baselines: **B0** prototype (frozen tag), **B1** single-driver Spark (also with the total resources of N drivers, `B1-totalN`), **B2** multi-driver without sync or prediction, **F** full MDSpark.
 
 Proposed grid: drivers {1, 2, 4, 8} × data {100 MB, 1 GB, 5 GB} × workload {WordCount, K-Means, LogReg} × sync {Allreduce, PS, FedAvg}, 3 repetitions each.
 

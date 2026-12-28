@@ -3,7 +3,12 @@
 # tol is 0, so no run stops early and every configuration goes over the data 20 times. FedAvg does so
 # in 4 rounds of 5 local steps. m3-convergence.yaml measures the way to convergence.
 #
-# Every driver has the same limits, so N drivers have N times the resources of B1.
+# Every driver has the same limits, so N drivers have N times the resources of B1. B1-total2 and
+# B1-total4 give one driver the resources of 2 and 4 drivers. B1 shows what more drivers gain,
+# and B1-totalN shows whether they use the resources better than one large driver does.
+#
+# B1-total4 needs a node with 8 free CPUs and 12 GiB of free memory. Both come last, because the grid
+# stops if no node has room for them.
 #
 # 8 drivers need 16 free CPUs on the nodes. Add them to `drivers` only if the lab has those.
 id: m3-scaling
@@ -25,3 +30,5 @@ configurations:
   F-allreduce: { workloads: [kmeans, logreg] }
   F-ps: { workloads: [kmeans, logreg], args: { sync: parameter-server, staleness-bound: 1 } }
   F-fedavg: { workloads: [kmeans, logreg], args: { sync: fedavg, local-steps: 5, max-iter: 4 } }
+  B1-total2: { drivers: [1], driver: { cpus: 4, memory_mib: 6144, heap_mib: 4096 } }
+  B1-total4: { drivers: [1], driver: { cpus: 8, memory_mib: 12288, heap_mib: 8192 } }
