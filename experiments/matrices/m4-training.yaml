@@ -27,11 +27,11 @@ workloads:
   wordcount: { file: words.txt, sizes: [50mb, 200mb, 1gb] }
 configurations:
   c1-n1: { driver: { cores: 1, cpus: 3 } }
-  c2-n1: { driver: { cores: 2, cpus: 4 } }
-  c4-n1: { driver: { cores: 4, cpus: 6 } }
+  c2-n1: { driver: { cores: 2, cpus: 5 } }
+  c4-n1: { driver: { cores: 4, cpus: 8 } }
   c1-n2: { drivers: [2], driver: { cores: 1, cpus: 3, memory_mib: 5120, heap_mib: 4608 } }
-  c2-n2: { drivers: [2], driver: { cores: 2, cpus: 4, memory_mib: 5120, heap_mib: 4608 } }
-  c4-n2: { drivers: [2], driver: { cores: 4, cpus: 6, memory_mib: 5120, heap_mib: 4608 } }
+  c2-n2: { drivers: [2], driver: { cores: 2, cpus: 5, memory_mib: 5120, heap_mib: 4608 } }
+  c4-n2: { drivers: [2], driver: { cores: 4, cpus: 8, memory_mib: 5120, heap_mib: 4608 } }
   c1-n4: { drivers: [4], driver: { cores: 1, cpus: 3, memory_mib: 3456, heap_mib: 2944 } }
-  c2-n4: { drivers: [4], driver: { cores: 2, cpus: 4, memory_mib: 3456, heap_mib: 2944 } }
-  c4-n4: { drivers: [4], driver: { cores: 4, cpus: 5, memory_mib: 3456, heap_mib: 2944 } }
+  c2-n4: { drivers: [4], driver: { cores: 2, cpus: 5, memory_mib: 3456, heap_mib: 2944 } }
+  c4-n4: { drivers: [4], driver: { cores: 4, cpus: 5.5, memory_mib: 3456, heap_mib: 2944 } }
