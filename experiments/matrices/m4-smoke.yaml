@@ -1,0 +1,18 @@
+# Static against predicted limits with little data, to test the way from the predictor to the drivers.
+# No measurement. Without a trained model, the predicted configuration falls back to static limits.
+id: m4-smoke
+repeat: 1
+pilot: false
+timeout_s: 300
+cooldown_s: 2
+driver: { cpus: 2, memory_mib: 1536, heap_mib: 1024 } # also the fallback of the predicted limits
+coordinator: { heap_mib: 512 }
+drivers: [2]
+sizes: [small]
+workloads:
+  kmeans: { file: blobs.csv, args: { k: 4, max-iter: 5, tol: 0 } }
+  logreg: { file: classes.csv, args: { lr: 0.5, max-iter: 5, tol: 0 } }
+  wordcount: { file: words.txt }
+configurations:
+  F-static: {}
+  F-predicted: { allocation: predicted }

@@ -42,7 +42,7 @@ services:
       MDSPARK_PREDICTOR_VERSION: ${PREDICTOR_TAG}
       MDSPARK_DEPLOY_VERSION: ${DEPLOY_VERSION:?}
       SPARK_DRIVER_MEMORY: ${DRIVER_HEAP_MIB:?}m
-      SLOTS_OVERRIDE: ${DRIVER_CPUS:?}
+      SLOTS_OVERRIDE: ${DRIVER_CORES:?}
       MDSPARK_COORDINATOR_MEMORY: ${COORDINATOR_HEAP_MIB:?}m
       # A container on Swarm also has an interface that other hosts cannot reach. Open MPI must not
       # use it, neither to start the ranks (PRTE) nor between them (BTL). UCX chooses its interfaces

@@ -11,6 +11,9 @@ skipped. --retry-failed also repeats failed runs.
 Order: runs that need the same drivers are grouped, because changing the drivers means a new
 deployment. In a group, all pilots come first. Then each repetition goes through all configurations,
 so that a slow change in the lab affects all of them. If a pilot fails, its configuration is skipped.
+
+Configurations with `allocation: predicted` get their limits from the predictor before the first run.
+The answers are kept in allocations.json, so that all runs of an experiment use the same limits.
 """
 import argparse
 import dataclasses
@@ -29,14 +32,17 @@ ROOT = Path(__file__).resolve().parent.parent
 STACK = ROOT / "docker" / "swarm" / "stack.sh"
 FIELDS = {"id", "repeat", "pilot", "timeout_s", "cooldown_s", "driver", "coordinator", "drivers",
           "sizes", "workloads", "configurations"}
+CONFIGURATION_FIELDS = {"drivers", "driver", "workloads", "args", "allocation"}
 BATCH = {"wordcount"}  # these have no synchronisation options
 MAX_FAILURES = 3
+DOES_NOT_FIT = 3  # exit code of `stack.sh allocate`
 
 
 @dataclasses.dataclass(frozen=True)
 class Deployment:
     drivers: int
-    cpus: int
+    cores: int
+    cpus: float
     memory_mib: int
     heap_mib: int
     coordinator_heap_mib: int
@@ -44,6 +50,7 @@ class Deployment:
     def environment(self):
         return {
             "DRIVERS": str(self.drivers),
+            "DRIVER_CORES": str(self.cores),
             "DRIVER_CPUS": str(self.cpus),
             "DRIVER_MEMORY_MIB": str(self.memory_mib),
             "DRIVER_HEAP_MIB": str(self.heap_mib),
@@ -58,6 +65,7 @@ class Run:
     repetition: int  # 0 is the pilot
     deployment: Deployment
     options: tuple
+    allocation: str | None = None  # output of `stack.sh allocate`
 
     @property
     def pilot(self):
@@ -67,9 +75,14 @@ class Run:
     def output(self):
         return f"{self.experiment}/{self.key}/r{self.repetition}"
 
+    @property
+    def allocation_file(self):
+        return f"{self.experiment}/{self.key}/allocation.json"
+
     def arguments(self):
         return [
             *self.options,
+            *(["--allocation", f"/data/results/{self.allocation_file}"] if self.allocation else []),
             "--output", f"/data/results/{self.output}",
             "--experiment", f"{self.experiment}/{self.key}",
             "--repetition", str(self.repetition),
@@ -77,23 +90,34 @@ class Run:
         ]
 
 
-def expand(matrix):
-    """All runs of a matrix, in the order in which they are carried out."""
+@dataclasses.dataclass(frozen=True)
+class Case:
+    """A configuration with one workload, size and number of drivers, before its limits are known."""
+    key: str
+    deployment: Deployment  # with the static limits
+    options: tuple
+    predicted: bool
+
+
+def cases_of(matrix):
     unknown = matrix.keys() - FIELDS
     if unknown:
         raise ValueError(f"unknown fields in the matrix: {', '.join(sorted(unknown))}")
     cases = []
     for name, configuration in matrix["configurations"].items():
-        extra = configuration.keys() - {"drivers", "driver", "workloads", "args"}
+        extra = configuration.keys() - CONFIGURATION_FIELDS
         if extra:
             raise ValueError(f"unknown fields in {name}: {', '.join(sorted(extra))}")
         for part in (name, matrix["id"]):
             if "/" in part:
                 raise ValueError(f"'{part}' must not contain a slash")
+        allocation = configuration.get("allocation", "static")
+        if allocation not in ("static", "predicted"):
+            raise ValueError(f"unknown allocation in {name}: {allocation}")
         limits = {**matrix["driver"], **configuration.get("driver", {})}
         for drivers in configuration.get("drivers", matrix["drivers"]):
             deployment = Deployment(
-                drivers, **limits, coordinator_heap_mib=matrix["coordinator"]["heap_mib"]
+                drivers, cores=int(limits["cpus"]), **limits, coordinator_heap_mib=matrix["coordinator"]["heap_mib"]
             )
             for workload in configuration.get("workloads", matrix["workloads"]):
                 settings = matrix["workloads"][workload]
@@ -106,14 +130,42 @@ def expand(matrix):
                         text = str(value).lower() if isinstance(value, bool) else str(value)
                         arguments += [f"--{option}", text]
                     key = f"{name}/{workload}/{size}/{drivers}d"
-                    cases.append((key, deployment, tuple(arguments)))
+                    cases.append(Case(key, deployment, tuple(arguments), allocation == "predicted"))
+    return cases
+
+
+def apply_allocation(deployment, allocation):
+    """The limits to use. A fallback keeps the static ones, and so also the heap of the matrix."""
+    if allocation["source"] != "prediction":
+        return deployment
+    return dataclasses.replace(
+        deployment, cpus=allocation["cpu"], memory_mib=allocation["memory_mib"],
+        heap_mib=allocation["heap_mib"],
+    )
+
+
+def expand(matrix, allocations=None):
+    """All runs of a matrix, in the order in which they are carried out.
+
+    `allocations` holds the predictor's limits by key. A key whose value is None did not fit on the
+    nodes and has no runs. Without an entry, a run has the static limits.
+    """
+    allocations = allocations or {}
+    cases = []
+    for case in cases_of(matrix):
+        allocation = allocations.get(case.key) if case.predicted else None
+        if case.predicted and case.key in allocations and allocation is None:
+            continue
+        deployment = apply_allocation(case.deployment, allocation) if allocation else case.deployment
+        text = json.dumps(allocation) if allocation else None
+        cases.append((case.key, deployment, case.options, text))
 
     first = 0 if matrix.get("pilot", True) else 1
     return [
-        Run(matrix["id"], key, repetition, deployment, options)
-        for group in dict.fromkeys(deployment for _, deployment, _ in cases)
+        Run(matrix["id"], key, repetition, deployment, options, allocation)
+        for group in dict.fromkeys(deployment for _, deployment, _, _ in cases)
         for repetition in range(first, matrix.get("repeat", 3) + 1)
-        for key, deployment, options in cases
+        for key, deployment, options, allocation in cases
         if deployment == group
     ]
 
@@ -127,6 +179,23 @@ def pending(runs, attempts, retry_failed=False):
             return True
         return code != 0 and retry_failed
     return [run for run in runs if wanted(run)]
+
+
+def allocate(cases, file):
+    """Asks for the limits that are not in `file` yet, and returns all."""
+    known = json.loads(file.read_text()) if file.exists() else {}
+    for case in cases:
+        if not case.predicted or case.key in known:
+            continue
+        done = subprocess.run(
+            [STACK, "allocate", *case.options], stdout=subprocess.PIPE,
+            env={**os.environ, **case.deployment.environment()},
+        )
+        if done.returncode not in (0, DOES_NOT_FIT):
+            sys.exit(f"no limits for {case.key}: stack.sh allocate ended with {done.returncode}")
+        known[case.key] = json.loads(done.stdout) if done.returncode == 0 else None
+        file.write_text(json.dumps(known, indent=2) + "\n")
+    return known
 
 
 class Runner:
@@ -149,6 +218,8 @@ class Runner:
 
     def execute(self, run):
         """Returns the exit code, or 124 after a timeout."""
+        if run.allocation:
+            self.stack("put", run.allocation_file, input=run.allocation.encode())
         log = self.results / "logs" / f"{run.key.replace('/', '_')}_r{run.repetition}.log"
         environment = {**os.environ, **run.deployment.environment()}
         with log.open("ab") as output:
@@ -196,8 +267,10 @@ def main():
     parser.add_argument("--allow-dirty", action="store_true", help="permit uncommitted changes")
     args = parser.parse_args()
     matrix = yaml.safe_load(args.matrix.read_text())
-    runs = expand(matrix)
     results = ROOT / "experiments" / "results" / matrix["id"]
+    limits_file = results / "allocations.json"
+    allocations = json.loads(limits_file.read_text()) if limits_file.exists() else {}
+    runs = expand(matrix, allocations)
     attempts = read_lines(results / "progress.jsonl")
     todo = pending(runs, attempts, args.retry_failed)
 
@@ -206,6 +279,9 @@ def main():
             print(f"{run.key} r{run.repetition}: {' '.join(run.options)}")
         groups = len({run.deployment for run in todo})
         print(f"{len(todo)} of {len(runs)} runs to do, in {groups} deployments")
+        open_ = sum(case.predicted and case.key not in allocations for case in cases_of(matrix))
+        if open_:
+            print(f"{open_} configurations get their limits from the predictor when the runs start")
         return
     changes = subprocess.run(
         ["git", "-C", ROOT, "status", "--porcelain"], check=True, stdout=subprocess.PIPE
@@ -219,6 +295,11 @@ def main():
     if copy.exists() and copy.read_text() != args.matrix.read_text():
         sys.exit(f"{args.matrix} differs from {copy}; give the new matrix another id")
     copy.write_text(args.matrix.read_text())
+
+    allocations = allocate(cases_of(matrix), limits_file)
+    for key in (key for key, allocation in allocations.items() if allocation is None):
+        print(f"{key}: skipped, its drivers do not fit on the nodes")
+    todo = pending(expand(matrix, allocations), attempts, args.retry_failed)
 
     known = {record["run_id"] for record in read_lines(results / "runs.jsonl")}
     # A retry clears a failed pilot, so only its last attempt counts.
