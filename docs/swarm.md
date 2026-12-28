@@ -77,6 +77,20 @@ A configuration with `allocation: predicted` gets the limits of its drivers from
 
 `docker/swarm/stack.sh allocate --workload ... --input ...` prints the limits for one job.
 
+### Training runs for the predictor
+
+`m4-training.yaml` measures what drivers use when their limits do not hold them back. It has 147 runs and takes about 1.5 hours (an estimate from a pilot) on one machine with 22 CPUs and 15 GB of memory, which should do nothing else in that time.
+
+```bash
+for size in 50mb 200mb 1gb; do
+  python3 datasets/generate.py $size datasets/data/$size
+  for features in 5 20 60; do
+    python3 datasets/generate.py $size-f$features datasets/data/$size-f$features
+  done
+done
+experiments/run.py experiments/matrices/m4-training.yaml
+```
+
 ## Where to look when something fails
 
 | Symptom | Look at |

@@ -1,0 +1,37 @@
+# Runs to train the predictor (M4). One machine is enough: they measure the demand of a driver, not
+# speed. Nothing here is a scaling result.
+#
+# The limits are generous, because a driver cannot show a demand above its limits. They are as large
+# as one node with 22 CPUs and 15 GB takes. The JVM uses more CPUs than Spark has cores, for example
+# to collect garbage.
+#
+# The grid has 999 cases. `sample` takes the same 60 random ones for each workload (all 27 of
+# WordCount), which covers more values than few cases with repetitions.
+id: m4-training
+repeat: 1
+pilot: false
+sample: 60
+timeout_s: 900
+cooldown_s: 3
+driver: { memory_mib: 8192, heap_mib: 7168 }
+coordinator: { heap_mib: 1536 }
+drivers: [1]
+sizes: [50mb-f5, 50mb-f20, 50mb-f60, 200mb-f5, 200mb-f20, 200mb-f60, 1gb-f5, 1gb-f20, 1gb-f60]
+workloads:
+  kmeans:
+    file: blobs.csv
+    args: { k: [4, 16], max-iter: [10, 30], tol: 0, sync: [allreduce, fedavg] }
+  logreg:
+    file: classes.csv
+    args: { lr: 0.5, max-iter: [10, 30], tol: 0, sync: [allreduce, fedavg] }
+  wordcount: { file: words.txt, sizes: [50mb, 200mb, 1gb] }
+configurations:
+  c1-n1: { driver: { cores: 1, cpus: 3 } }
+  c2-n1: { driver: { cores: 2, cpus: 5 } }
+  c4-n1: { driver: { cores: 4, cpus: 8 } }
+  c1-n2: { drivers: [2], driver: { cores: 1, cpus: 3, memory_mib: 5120, heap_mib: 4608 } }
+  c2-n2: { drivers: [2], driver: { cores: 2, cpus: 5, memory_mib: 5120, heap_mib: 4608 } }
+  c4-n2: { drivers: [2], driver: { cores: 4, cpus: 8, memory_mib: 5120, heap_mib: 4608 } }
+  c1-n4: { drivers: [4], driver: { cores: 1, cpus: 3, memory_mib: 3456, heap_mib: 2944 } }
+  c2-n4: { drivers: [4], driver: { cores: 2, cpus: 5, memory_mib: 3456, heap_mib: 2944 } }
+  c4-n4: { drivers: [4], driver: { cores: 4, cpus: 5.5, memory_mib: 3456, heap_mib: 2944 } }

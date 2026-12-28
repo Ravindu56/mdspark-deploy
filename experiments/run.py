@@ -17,8 +17,10 @@ The answers are kept in allocations.json, so that all runs of an experiment use 
 """
 import argparse
 import dataclasses
+import itertools
 import json
 import os
+import random
 import signal
 import subprocess
 import sys
@@ -31,7 +33,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 STACK = ROOT / "docker" / "swarm" / "stack.sh"
 FIELDS = {"id", "repeat", "pilot", "timeout_s", "cooldown_s", "driver", "coordinator", "drivers",
-          "sizes", "workloads", "configurations"}
+          "sizes", "workloads", "configurations", "sample"}
 CONFIGURATION_FIELDS = {"drivers", "driver", "workloads", "args", "allocation"}
 BATCH = {"wordcount"}  # these have no synchronisation options
 MAX_FAILURES = 3
@@ -94,12 +96,34 @@ class Run:
 class Case:
     """A configuration with one workload, size and number of drivers, before its limits are known."""
     key: str
+    workload: str
     deployment: Deployment  # with the static limits
     options: tuple
     predicted: bool
 
 
+def variants(name, arguments):
+    """Every combination of the arguments that have a list of values, with a name for each."""
+    lists = {option: v for option, v in arguments.items() if isinstance(v, list)}
+    for values in itertools.product(*lists.values()):
+        chosen = dict(zip(lists, values))
+        yield "_".join([name, *(f"{o}-{v}" for o, v in chosen.items())]), {**arguments, **chosen}
+
+
 def cases_of(matrix):
+    """All cases, or with `sample: N` the same N random ones for each workload every time."""
+    cases = all_cases(matrix)
+    if "sample" not in matrix:
+        return cases
+    chosen = set()
+    for workload in matrix["workloads"]:
+        keys = [case.key for case in cases if case.workload == workload]
+        rng = random.Random(f"{matrix['id']}-{workload}")
+        chosen.update(rng.sample(keys, min(matrix["sample"], len(keys))))
+    return [case for case in cases if case.key in chosen]
+
+
+def all_cases(matrix):
     unknown = matrix.keys() - FIELDS
     if unknown:
         raise ValueError(f"unknown fields in the matrix: {', '.join(sorted(unknown))}")
@@ -115,22 +139,27 @@ def cases_of(matrix):
         if allocation not in ("static", "predicted"):
             raise ValueError(f"unknown allocation in {name}: {allocation}")
         limits = {**matrix["driver"], **configuration.get("driver", {})}
+        cores = limits.pop("cores", int(limits["cpus"]))
         for drivers in configuration.get("drivers", matrix["drivers"]):
             deployment = Deployment(
-                drivers, cores=int(limits["cpus"]), **limits, coordinator_heap_mib=matrix["coordinator"]["heap_mib"]
+                drivers, cores=cores, **limits, coordinator_heap_mib=matrix["coordinator"]["heap_mib"]
             )
             for workload in configuration.get("workloads", matrix["workloads"]):
                 settings = matrix["workloads"][workload]
                 own = {} if workload in BATCH else configuration.get("args", {})
                 options = {**settings.get("args", {}), **own}
-                for size in matrix["sizes"]:
+                for size, (variant, chosen) in itertools.product(
+                    settings.get("sizes", matrix["sizes"]), variants(workload, options)
+                ):
                     arguments = ["--workload", workload]
                     arguments += ["--input", f"/data/input/{size}/{settings['file']}"]
-                    for option, value in options.items():
+                    for option, value in chosen.items():
                         text = str(value).lower() if isinstance(value, bool) else str(value)
                         arguments += [f"--{option}", text]
-                    key = f"{name}/{workload}/{size}/{drivers}d"
-                    cases.append(Case(key, deployment, tuple(arguments), allocation == "predicted"))
+                    key = f"{name}/{variant}/{size}/{drivers}d"
+                    cases.append(Case(
+                        key, workload, deployment, tuple(arguments), allocation == "predicted"
+                    ))
     return cases
 
 
