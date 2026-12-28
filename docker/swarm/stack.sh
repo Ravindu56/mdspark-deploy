@@ -2,15 +2,19 @@
 # The stack on several hosts. Run it on the Swarm manager:
 #   stack.sh up               starts the NFS server, the predictor and new drivers
 #   stack.sh check            checks every driver: swap limit, clock and network
+#   stack.sh allocate ARGS... asks the predictor for the limits of the drivers of a job, and prints
+#                             them as JSON. ARGS are those of the run
 #   stack.sh run ARGS...      runs a job, for example: --workload wordcount --input ...
+#   stack.sh put FILE         writes its input to a file in the results
 #   stack.sh cat FILE         prints a file from the results, for example demo/runs.jsonl
 #   stack.sh results          prints the run records of all jobs
 #   stack.sh down             stops everything; keeps the results
 #   stack.sh config           checks manager.yml
 #
 # Settings: DRIVERS (4), DRIVER_CPUS (2), DRIVER_MEMORY_MIB (1024), DRIVER_HEAP_MIB (half of that),
-# DRIVERS_PER_NODE (an even share), COORDINATOR_HEAP_MIB (512), INPUT_DIR (datasets/data),
-# NFS_PORT (2049), SWARM_SUBNET (10.77.0.0/24). Use the same values for `up` and `run`.
+# DRIVER_CORES (Spark cores; DRIVER_CPUS rounded down), DRIVERS_PER_NODE (an even share),
+# COORDINATOR_HEAP_MIB (512), INPUT_DIR (datasets/data), NFS_PORT (2049),
+# SWARM_SUBNET (10.77.0.0/24), PREDICTOR_URL. Use the same values for `up` and `run`.
 # docker/swarm/swarm.env describes the hosts; see swarm.env.example and docs/swarm.md.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +29,9 @@ export DEPLOY_VERSION NODE
 export DRIVERS="${DRIVERS:-4}" DRIVER_CPUS="${DRIVER_CPUS:-2}"
 export DRIVER_MEMORY_MIB="${DRIVER_MEMORY_MIB:-1024}"
 export DRIVER_HEAP_MIB="${DRIVER_HEAP_MIB:-$((DRIVER_MEMORY_MIB / 2))}"
+# Spark cores of a driver: a whole number, while the limit may be a fraction.
+DRIVER_CORES="${DRIVER_CORES:-$(awk -v cpus="$DRIVER_CPUS" 'BEGIN { print (cpus < 1 ? 1 : int(cpus)) }')}"
+export DRIVER_CORES
 export COORDINATOR_HEAP_MIB="${COORDINATOR_HEAP_MIB:-512}"
 export COORDINATOR_MEMORY_MIB="${COORDINATOR_MEMORY_MIB:-$((COORDINATOR_HEAP_MIB + 768))}"
 export INPUT_DIR="${INPUT_DIR:-$root/datasets/data}" KEY_DIR="$here/.key/job"
@@ -124,16 +131,17 @@ create_volumes() {
   done
 }
 
-up() {
-  local nodes
+# Starts all but the drivers. Sets `nodes`, the IDs of the nodes for drivers.
+prepare() {
   [ -d "$INPUT_DIR" ] || fail "no datasets in $INPUT_DIR; see datasets/README.md"
   [ "$(docker info --format '{{.Swarm.ControlAvailable}}')" = true ] ||
     fail "this host is not a Swarm manager; see docs/swarm.md"
-  nodes="$(docker node ls -q | xargs docker node inspect --format \
+  mapfile -t nodes < <(docker node ls -q | xargs docker node inspect --format \
     '{{if and (eq (index .Spec.Labels "mdspark.driver") "true") (eq .Spec.Availability "active") (eq .Status.State "ready")}}{{.ID}}{{end}}' |
-    grep -c . || true)"
-  [ "$nodes" -gt 0 ] || fail "no ready node has the label mdspark.driver=true; see docs/swarm.md"
-  export DRIVERS_PER_NODE="${DRIVERS_PER_NODE:-$(((DRIVERS + nodes - 1) / nodes))}"
+    grep . || true)
+  [ "${#nodes[@]}" -gt 0 ] ||
+    fail "no ready node has the label mdspark.driver=true; see docs/swarm.md"
+  export DRIVERS_PER_NODE="${DRIVERS_PER_NODE:-$(((DRIVERS + ${#nodes[@]} - 1) / ${#nodes[@]}))}"
 
   set_secret
   docker secret inspect "$SSH_SECRET" > /dev/null 2>&1 ||
@@ -144,12 +152,31 @@ up() {
     fail "the network mdspark has another subnet than $SWARM_SUBNET"
 
   create_volumes
-  remove_drivers
   manager up -d --build --wait nfs predictor
+}
+
+up() {
+  remove_drivers
+  prepare
   # Images are not in a registry: distribute.sh puts them on the nodes.
   create_drivers
   wait_for_drivers
-  echo "$DRIVERS drivers run on $nodes nodes, at most $DRIVERS_PER_NODE on each"
+  echo "$DRIVERS drivers run on ${#nodes[@]} nodes, at most $DRIVERS_PER_NODE on each"
+}
+
+# Swarm counts all CPUs and memory of a node as room for services, so this does the same.
+allocate() {
+  local cpus memory
+  prepare >&2
+  cpus="$(docker node inspect --format '{{.Description.Resources.NanoCPUs}}' "${nodes[@]}" |
+    sort -n | awk 'NR == 1 { print $1 / 1e9 }')"
+  memory="$(docker node inspect --format '{{.Description.Resources.MemoryBytes}}' "${nodes[@]}" |
+    sort -n | awk 'NR == 1 { print int($1 / 1048576) }')"
+  manager run --rm -T coordinator allocate "$@" --drivers "$DRIVERS" --cores "$DRIVER_CORES" \
+    --predictor "${PREDICTOR_URL:-http://predictor:8000}" \
+    --fallback-cpu "$DRIVER_CPUS" --fallback-memory-mib "$DRIVER_MEMORY_MIB" \
+    --node-cpus "$cpus" --node-memory-mib "$memory" --drivers-per-node "$DRIVERS_PER_NODE" \
+    < /dev/null
 }
 
 # Asks every driver over SSH, so it also tests the way that mpirun takes.
@@ -164,9 +191,15 @@ command="${1:-}"
 case "$command" in
   up) up ;;
   check) check ;;
+  allocate) allocate "$@" ;;
   run)
     set_hosts
     manager run --rm -T coordinator coordinator run "$@" < /dev/null
+    ;;
+  put)
+    # shellcheck disable=SC2016 # expanded in the container
+    manager run --rm -T coordinator sh -c 'mkdir -p "$(dirname "$1")" && cat > "$1"' \
+      put "/data/results/${1:?which file?}"
     ;;
   cat) manager run --rm -T coordinator cat "/data/results/${1:?which file?}" < /dev/null ;;
   results) manager run --rm -T coordinator \
@@ -176,5 +209,5 @@ case "$command" in
     manager --profile job down --remove-orphans --timeout 10
     ;;
   config) manager --profile job config --quiet ;;
-  *) sed -n '2,16s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+  *) sed -n '2,21s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac

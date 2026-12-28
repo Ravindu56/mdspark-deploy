@@ -88,6 +88,27 @@ class RunnerTest(unittest.TestCase):
             for limit in ("cpus", "memory_mib", "heap_mib"):
                 self.assertEqual(getattr(one, limit), drivers * getattr(several, limit))
 
+    def test_predicted_limits_replace_the_static_ones(self):
+        smoke = matrix("m4-smoke")
+        self.assertEqual({r.deployment.cpus for r in run.expand(smoke)}, {2})
+        answer = {"mode": "predicted", "source": "prediction", "reason": None, "prediction": {},
+                  "cpu": 2.4, "memory_mib": 2752, "heap_mib": 2240}
+        runs = run.expand(smoke, {
+            "F-predicted/kmeans/small/2d": answer,
+            "F-predicted/logreg/small/2d": {**answer, "source": "fallback", "reason": "no model"},
+            "F-predicted/wordcount/small/2d": None,  # does not fit
+        })
+        of = {r.key.rsplit("/", 2)[0]: r for r in runs}
+        self.assertNotIn("F-predicted/wordcount", of)
+        predicted, fallback = of["F-predicted/kmeans"], of["F-predicted/logreg"]
+        environment = predicted.deployment.environment()
+        self.assertEqual((environment["DRIVER_CPUS"], environment["DRIVER_CORES"]), ("2.4", "2"))
+        self.assertEqual(environment["DRIVER_HEAP_MIB"], "2240")
+        self.assertEqual(fallback.deployment, of["F-static/logreg"].deployment)
+        for r in (predicted, fallback):
+            self.assertIn(f"/data/results/{r.allocation_file}", r.arguments())
+        self.assertNotIn("--allocation", of["F-static/kmeans"].arguments())
+
     def test_finished_runs_are_skipped_and_failed_ones_on_request(self):
         runs = run.expand(matrix("m3-smoke"))
         attempts = [{"key": r.key, "repetition": r.repetition, "exit_code": code}

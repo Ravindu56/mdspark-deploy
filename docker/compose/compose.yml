@@ -52,7 +52,7 @@ services:
       MDSPARK_PREDICTOR_VERSION: ${PREDICTOR_TAG}
       MDSPARK_DEPLOY_VERSION: ${DEPLOY_VERSION:?}
       SPARK_DRIVER_MEMORY: ${DRIVER_HEAP_MIB:?}m
-      SLOTS_OVERRIDE: ${DRIVER_CPUS}
+      SLOTS_OVERRIDE: ${DRIVER_CORES:?}
     deploy:
       resources:
         limits: { cpus: "1", memory: 1g }

@@ -2,7 +2,7 @@
 
 Deployment and experiment repository for MDSpark. It turns the published framework and predictor images into running clusters on **Docker/Swarm** (the evaluated EC6070 baseline) and **Kubernetes** (the extension track), and it runs the experiment grid. It contains no framework source code.
 
-> **Status: M3 in progress.** The compose stack for one host works. The Swarm stack and the experiment runner work on a Swarm with one node, and have not run on several hosts yet. Kubernetes and monitoring do not exist yet. The full design is in the [MDSpark base specification](https://github.com/Ravindu56/mdspark-framework/blob/main/docs/specs/mdspark-base-spec.md), §6 and §8.
+> **Status: M3 in progress.** The compose stack for one host works. The Swarm stack and the experiment runner work on a Swarm with one node, and have not run on several hosts yet. Drivers can get their limits from the predictor (M4), which has no trained model yet. Kubernetes and monitoring do not exist yet. The full design is in the [MDSpark base specification](https://github.com/Ravindu56/mdspark-framework/blob/main/docs/specs/mdspark-base-spec.md), §6 and §8.
 
 ## Where this repo fits
 
@@ -72,7 +72,7 @@ Images run `sshd` with a shared key and a non-root user, because Open MPI's `mpi
 
 ## Experiments
 
-`experiments/matrices/` holds the grids: `m3-smoke` (a test), `m3-scaling` and `m3-convergence`.
+`experiments/matrices/` holds the grids: `m3-smoke` and `m4-smoke` (tests), `m3-scaling` and `m3-convergence`.
 
 Baselines: **B0** prototype (frozen tag), **B1** single-driver Spark (also with the total resources of N drivers, `B1-totalN`), **B2** multi-driver without sync or prediction, **F** full MDSpark.
 

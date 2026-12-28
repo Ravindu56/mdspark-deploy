@@ -67,6 +67,16 @@ The runner continues where it stopped if you start it again. It refuses to run w
 
 `summarize-records.py` leaves out runs that are not valid by §6.2 of the specification and says why. For runs on one machine, add `--min-hosts 1`.
 
+### Predicted limits
+
+A configuration with `allocation: predicted` gets the limits of its drivers from the predictor. The matrix's `driver` is then the fallback. `m4-smoke.yaml` tests this way.
+
+- The runner asks once for each configuration, workload, size and number of drivers, before the first run. It keeps the answers in `experiments/results/<id>/allocations.json`, and an experiment that continues uses the same limits.
+- Without a usable prediction, the drivers get the static limits. The column `limits_from` of the summary says `prediction`, `fallback` or `static`. Check it: a predictor that was down makes the predicted configuration equal to the static one.
+- If the drivers do not fit on the smallest node, the runner skips the configuration and says so. The check counts all CPUs and memory of a node, as Swarm does, and leaves no room for the operating system.
+
+`docker/swarm/stack.sh allocate --workload ... --input ...` prints the limits for one job.
+
 ## Where to look when something fails
 
 | Symptom | Look at |

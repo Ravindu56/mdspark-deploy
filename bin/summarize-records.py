@@ -82,6 +82,7 @@ def summarise(runs, min_hosts=1, datasets=None):
             "drivers": len(group[0]["drivers"]),
             "hosts": max(len({d["host"] for d in run["drivers"]}) for run in group),
             "runs": len(group),
+            "limits_from": " ".join(sorted({run["allocation"]["source"] for run in group})),
             "cpus": sum(d["requested"]["cpu"] for d in group[0]["drivers"]),
             "memory_mib": sum(d["requested"]["memory_mib"] for d in group[0]["drivers"]),
         }
