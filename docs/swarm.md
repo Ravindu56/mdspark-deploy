@@ -54,12 +54,14 @@ One machine is enough to try this: a Swarm can have a single node. Such runs are
 ## Experiments
 
 ```bash
-python3 datasets/generate.py --record 100mb datasets/data/100mb    # commit datasets/checksums.md5
-python3 datasets/generate.py --record 1gb datasets/data/1gb
+python3 datasets/generate.py 100mb datasets/data/100mb
+python3 datasets/generate.py 1gb datasets/data/1gb
 experiments/run.py experiments/matrices/m3-scaling.yaml --plan
 experiments/run.py experiments/matrices/m3-scaling.yaml
 bin/summarize-records.py experiments/results/m3-scaling/runs.jsonl > summary.csv
 ```
+
+The scaling grid also runs one driver with the resources of 2 and of 4 drivers (`B1-total2`, `B1-total4`). `B1-total4` needs one node with 8 free CPUs and 12 GiB of free memory. These runs come last, so if no node has that much room, the runner stops only after all others are done.
 
 The runner continues where it stopped if you start it again. It refuses to run with uncommitted changes, because the records would not name a version. Keep the manager awake during a long experiment, for example with `systemd-inhibit`.
 

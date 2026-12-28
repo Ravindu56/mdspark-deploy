@@ -11,4 +11,4 @@ differs from `checksums.md5`.
 
 `small` files are 1 to 2 MB and `medium` files 60 to 77 MB. The files are not in git.
 
-The sizes `100mb`, `1gb` and `5gb` are for experiments: each file has that many bytes, rounded up to a whole row. Write each size to a folder with its name, such as `datasets/data/1gb`, because the experiment matrices look there. These sizes have no checksums yet. Generate each one once with `--record` and commit `checksums.md5`.
+The sizes `100mb`, `1gb` and `5gb` are for experiments: each file has that many bytes, rounded up to a whole row. Write each size to a folder with its name, such as `datasets/data/1gb`, because the experiment matrices look there. `5gb` has no checksums yet: generate it once with `--record` and commit `checksums.md5`.

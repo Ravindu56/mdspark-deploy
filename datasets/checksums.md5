@@ -4,3 +4,9 @@ dcdb1dc06de553099a027a5ba5a56f57 small/blobs.csv
 abef937ccd1f4c537b565015a80c441c medium/blobs.csv
 723f3732baa9438bde4681679505fd4d medium/classes.csv
 249ade6140dda07d754fb7fbd589af2e medium/words.txt
+78974a642b21cb0da7e4df50a61a737e  100mb/blobs.csv
+25552799a897d9679d0261f9c4ec2c83  100mb/classes.csv
+2085ee2f4b9faff1f101f0e92dd9290c  100mb/words.txt
+03a58b0f7efe320d93626f82912c39fb  1gb/blobs.csv
+1541aeba6282c419d6ee7bfd9137ab60  1gb/classes.csv
+45e37ec334ce65726a30cd9a87296d3c  1gb/words.txt
