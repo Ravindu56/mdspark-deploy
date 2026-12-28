@@ -1,4 +1,4 @@
-# The scaling grid of milestone M3 (spec §8): B1, B2 and F with static allocation.
+# The scaling grid of milestone M3 (spec §8): B1, B2, B3 and F with static allocation.
 #
 # tol is 0, so no run stops early and every configuration goes over the data 20 times. FedAvg does so
 # in 4 rounds of 5 local steps. m3-convergence.yaml measures the way to convergence.
@@ -6,6 +6,9 @@
 # Every driver has the same limits, so N drivers have N times the resources of B1. B1-total2 and
 # B1-total4 give one driver the resources of 2 and 4 drivers. B1 shows what more drivers gain,
 # and B1-totalN shows whether they use the resources better than one large driver does.
+#
+# B3 is ordinary Spark: one Spark driver, and executors with the limits of the drivers. It shows what
+# several drivers gain over one driver on the same nodes.
 #
 # B1-total4 needs a node with 8 free CPUs and 12 GiB of free memory. Both come last, because the grid
 # stops if no node has room for them.
@@ -27,6 +30,7 @@ workloads:
 configurations:
   B1: { drivers: [1] }
   B2: { args: { sync: none } } # word counts need no synchronisation, so they run only here and in B1
+  B3: { engine: spark }
   F-allreduce: { workloads: [kmeans, logreg] }
   F-ps: { workloads: [kmeans, logreg], args: { sync: parameter-server, staleness-bound: 1 } }
   F-fedavg: { workloads: [kmeans, logreg], args: { sync: fedavg, local-steps: 5, max-iter: 4 } }

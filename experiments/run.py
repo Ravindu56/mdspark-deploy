@@ -14,6 +14,9 @@ so that a slow change in the lab affects all of them. If a pilot fails, its conf
 
 Configurations with `allocation: predicted` get their limits from the predictor before the first run.
 The answers are kept in allocations.json, so that all runs of an experiment use the same limits.
+
+Configurations with `engine: spark` run on ordinary Spark: one Spark driver next to the coordinator,
+and an executor in each driver's container.
 """
 import argparse
 import dataclasses
@@ -34,7 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 STACK = ROOT / "docker" / "swarm" / "stack.sh"
 FIELDS = {"id", "repeat", "pilot", "timeout_s", "cooldown_s", "driver", "coordinator", "drivers",
           "sizes", "workloads", "configurations", "sample"}
-CONFIGURATION_FIELDS = {"drivers", "driver", "workloads", "args", "allocation"}
+CONFIGURATION_FIELDS = {"drivers", "driver", "workloads", "args", "allocation", "engine"}
 BATCH = {"wordcount"}  # these have no synchronisation options
 MAX_FAILURES = 3
 DOES_NOT_FIT = 3  # exit code of `stack.sh allocate`
@@ -138,6 +141,9 @@ def all_cases(matrix):
         allocation = configuration.get("allocation", "static")
         if allocation not in ("static", "predicted"):
             raise ValueError(f"unknown allocation in {name}: {allocation}")
+        engine = configuration.get("engine", "mdspark")
+        if engine not in ("mdspark", "spark"):
+            raise ValueError(f"unknown engine in {name}: {engine}")
         limits = {**matrix["driver"], **configuration.get("driver", {})}
         cores = limits.pop("cores", int(limits["cpus"]))
         for drivers in configuration.get("drivers", matrix["drivers"]):
@@ -153,6 +159,8 @@ def all_cases(matrix):
                 ):
                     arguments = ["--workload", workload]
                     arguments += ["--input", f"/data/input/{size}/{settings['file']}"]
+                    if engine != "mdspark":
+                        arguments += ["--engine", engine]
                     for option, value in chosen.items():
                         text = str(value).lower() if isinstance(value, bool) else str(value)
                         arguments += [f"--{option}", text]

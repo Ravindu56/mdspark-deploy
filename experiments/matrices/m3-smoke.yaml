@@ -15,6 +15,7 @@ workloads:
 configurations:
   B1: { drivers: [1] }
   B2: { args: { sync: none } }
+  B3: { engine: spark }
   F-allreduce: { workloads: [kmeans, logreg] }
   F-ps: { workloads: [kmeans, logreg], args: { sync: parameter-server, staleness-bound: 1 } }
   F-fedavg: { workloads: [kmeans, logreg], args: { sync: fedavg, local-steps: 5, max-iter: 1 } }

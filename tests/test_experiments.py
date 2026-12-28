@@ -67,9 +67,9 @@ class RunnerTest(unittest.TestCase):
 
     def test_order_and_options_of_the_scaling_grid(self):
         runs = run.expand(matrix("m3-scaling"))
-        # 3 cases for each of the 3 sizes of a single driver, and 9 each with 2 and 4 drivers, for
+        # 3 cases for each of the 3 sizes of a single driver, and 12 each with 2 and 4 drivers, for
         # 2 sizes of data, a pilot and 3 repetitions.
-        self.assertEqual(len(runs), (3 * 3 + 9 + 9) * 2 * 4)
+        self.assertEqual(len(runs), (3 * 3 + 12 + 12) * 2 * 4)
         deployments = [r.deployment for r in runs]
         changes = sum(a != b for a, b in zip(deployments, deployments[1:]))
         self.assertEqual(changes, 4)
@@ -79,6 +79,9 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(options[options.index("--max-iter") + 1], "4")
         words = next(r for r in runs if r.key == "B2/wordcount/1gb/4d")
         self.assertNotIn("--sync", words.options)
+        on_spark = [r for r in runs if "spark" in r.options]
+        self.assertEqual({r.key.split("/")[0] for r in on_spark}, {"B3"})
+        self.assertEqual({r.key.split("/")[1] for r in on_spark}, {"kmeans", "logreg", "wordcount"})
 
     def test_large_single_drivers_have_the_resources_of_several(self):
         runs = run.expand(matrix("m3-scaling"))
@@ -156,6 +159,15 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual((rows["F"]["cpus"], rows["F"]["memory_mib"]), (4, 2048))
         self.assertEqual((rows["F"]["speedup"], rows["F"]["speedup_equal_total"]), (2.0, 1.5))
         self.assertIsNone(rows["F-large"]["speedup_equal_total"])
+
+    def test_speedup_over_spark_with_containers_of_the_same_size(self):
+        spark = {**record("B3", 1, 3000.0), "engine": "spark", "iterations": []}
+        runs = [spark, record("F", 1, 2000.0), record("F-large", 1, 1000.0, drivers=4),
+                record("B1-total2", 1, 1000.0, 1, scale=2)]
+        rows = {r["configuration"]: r for r in summary.summarise(runs)[0]}
+        self.assertEqual({name: r["speedup_over_spark"] for name, r in rows.items()},
+                         {"B3": 1, "F": 1.5, "F-large": None, "B1-total2": None})
+        self.assertIsNone(rows["B3"]["sync_share"])
 
     def test_cached_data_on_disk_is_reported_for_the_worst_driver(self):
         old, new = record("B1", 1, 1000.0), record("F", 1, 1000.0)

@@ -7,7 +7,8 @@ Every value is the median over the repetitions. Times also have their smallest a
 Pilots and failed runs are left out; invalid runs are left out and named on stderr. The metrics are
 those of the specification (§8). `speedup` compares the processing time with configuration B1 of the
 same workload and size, and `speedup_equal_total` with the single driver (B1 or B1-...) that has as
-many CPUs and as much memory as all drivers of the row together.
+many CPUs and as much memory as all drivers of the row together. `speedup_over_spark` compares with
+ordinary Spark (`engine: spark`), with as many executors of the same size as the row has drivers.
 
 `cache_on_disk_mib` is the cached data that one driver had to keep on disk, for the driver with the
 most. Rows above 0 are named on stderr: these runs were short of memory, so a speed-up from them or
@@ -77,6 +78,7 @@ def summarise(runs, min_hosts=1, datasets=None):
         values = [metrics(run) for run in group]
         row = {
             "configuration": configuration,
+            "engine": group[0].get("engine", "mdspark"),
             "workload": workload,
             "size": size,
             "drivers": len(group[0]["drivers"]),
@@ -103,11 +105,17 @@ def summarise(runs, min_hosts=1, datasets=None):
         tuple(r[k] for k in resources): r["processing_s"]
         for r in rows if r["configuration"].split("-")[0] == "B1"
     }
+    cluster = {
+        tuple(r[k] for k in ("drivers", *resources)): r["processing_s"]
+        for r in rows if r["engine"] == "spark"
+    }
     for row in rows:
         base = single.get((row["workload"], row["size"]))
         row["speedup"] = base / row["processing_s"] if base else None
         base = equal.get(tuple(row[k] for k in resources))
         row["speedup_equal_total"] = base / row["processing_s"] if base else None
+        base = cluster.get(tuple(row[k] for k in ("drivers", *resources)))
+        row["speedup_over_spark"] = base / row["processing_s"] if base else None
     order = ("workload", "size", "configuration", "drivers")
     return sorted(rows, key=lambda r: tuple(r[k] for k in order)), rejected
 
