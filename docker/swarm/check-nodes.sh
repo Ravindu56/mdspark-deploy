@@ -41,7 +41,9 @@ for host in "${hosts[@]}"; do
   echo exit >&"${remote[1]}"
   wait "$login" 2> /dev/null || true
   echo "$host on $node: swap ${swap} kB, clock ${offset} ms from $MANAGER, answers in ${best_trip} ms"
-  if [ "$swap" != 0 ]; then
+  if [ "$swap" != 0 ] && [ "${ALLOW_SWAP:-0}" = 1 ]; then
+    echo "  swap is on, which ALLOW_SWAP permits for development runs"
+  elif [ "$swap" != 0 ]; then
     echo "  swap must be off: sudo swapoff -a"; problems=$((problems + 1))
   fi
   if [ "${offset#-}" -gt "$max_offset_ms" ]; then

@@ -56,15 +56,6 @@ networks:
 
 volumes:
   nfs-data:
-  shared:
-    name: mdspark-shared-${NFS_ADDR}
-    driver_opts:
-      type: nfs
-      o: addr=${NFS_ADDR},port=${NFS_PORT},vers=4.0,soft,timeo=100
-      device: ":/shared"
-  results:
-    name: mdspark-results-${NFS_ADDR}
-    driver_opts:
-      type: nfs
-      o: addr=${NFS_ADDR},port=${NFS_PORT},vers=4.0,soft,timeo=100
-      device: ":/results"
+  # Created by stack.sh, with the options that stack.yml uses on the other nodes.
+  shared: { external: true, name: "mdspark-shared-${NFS_ADDR}" }
+  results: { external: true, name: "mdspark-results-${NFS_ADDR}" }

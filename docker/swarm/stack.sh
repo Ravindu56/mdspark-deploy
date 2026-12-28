@@ -12,6 +12,7 @@
 # Settings: DRIVERS (4), DRIVER_CPUS (2), DRIVER_MEMORY_MIB (1024), DRIVER_HEAP_MIB (half of that),
 # DRIVERS_PER_NODE (an even share), COORDINATOR_HEAP_MIB (512), INPUT_DIR (datasets/data),
 # NFS_PORT (2049), SWARM_SUBNET (10.77.0.0/24). Use the same values for `up` and `run`.
+# ALLOW_SWAP=1 lets `check` pass while swap is on, for development runs only.
 # docker/swarm/swarm.env describes the hosts; see swarm.env.example and docs/swarm.md.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -83,6 +84,15 @@ wait_for_drivers() {
   fail "only $count of $DRIVERS drivers are running"
 }
 
+create_volumes() {
+  local name
+  for name in shared results; do
+    docker volume create --driver local --opt type=nfs --opt "device=:/$name" \
+      --opt "o=addr=$NFS_ADDR,port=$NFS_PORT,vers=4.0,soft,timeo=100" \
+      "mdspark-$name-$NFS_ADDR" > /dev/null
+  done
+}
+
 up() {
   local nodes
   [ -d "$INPUT_DIR" ] || fail "no datasets in $INPUT_DIR; see datasets/README.md"
@@ -102,6 +112,7 @@ up() {
   [ "$(docker network inspect --format '{{(index .IPAM.Config 0).Subnet}}' mdspark)" = "$SWARM_SUBNET" ] ||
     fail "the network mdspark has another subnet than $SWARM_SUBNET"
 
+  create_volumes
   manager up -d --build --wait nfs
   # Images are not in a registry: distribute.sh puts them on the nodes.
   docker stack deploy --detach=true --resolve-image never -c "$here/stack.yml" "$stack"
@@ -112,7 +123,7 @@ up() {
 # Asks every driver over SSH, so it also tests the way that mpirun takes.
 check() {
   set_hosts
-  manager run --rm -T --entrypoint bash -e "HOSTS=$DRIVER_HOSTS" -e "MANAGER=$NODE" \
+  manager run --rm -T --entrypoint bash -e "HOSTS=$DRIVER_HOSTS" -e "MANAGER=$NODE" -e ALLOW_SWAP \
     coordinator -s < "$here/check-nodes.sh"
 }
 
@@ -143,5 +154,5 @@ case "$command" in
     docker stack config -c "$here/stack.yml" > /dev/null
     manager --profile job config --quiet
     ;;
-  *) sed -n '2,17s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+  *) sed -n '2,18s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac
