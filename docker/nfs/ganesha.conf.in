@@ -1,4 +1,7 @@
+# entrypoint.sh fills in the values between @ signs.
 NFS_CORE_PARAM {
+    Bind_addr = @BIND@;
+    NFS_Port = @PORT@;
     Protocols = 4;
     # Without these services, no rpcbind is needed.
     Enable_NLM = false;
@@ -12,8 +15,9 @@ EXPORT {
     Export_Id = 1;
     Path = /export;
     Pseudo = /;
-    Access_Type = RW;
+    Access_Type = @EVERYONE@;
     Squash = No_Root_Squash;
     SecType = sys;
     FSAL { Name = VFS; }
+    @CLIENTS@
 }

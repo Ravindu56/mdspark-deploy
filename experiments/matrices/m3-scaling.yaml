@@ -1,0 +1,27 @@
+# The scaling grid of milestone M3 (spec §8): B1, B2 and F with static allocation.
+#
+# tol is 0, so no run stops early and every configuration goes over the data 20 times. FedAvg does so
+# in 4 rounds of 5 local steps. m3-convergence.yaml measures the way to convergence.
+#
+# Every driver has the same limits, so N drivers have N times the resources of B1.
+#
+# 8 drivers need 16 free CPUs on the nodes. Add them to `drivers` only if the lab has those.
+id: m3-scaling
+repeat: 3
+pilot: true
+timeout_s: 3600
+cooldown_s: 15
+driver: { cpus: 2, memory_mib: 3072, heap_mib: 2048 }
+coordinator: { heap_mib: 1536 } # merges the word counts of all drivers
+drivers: [2, 4]
+sizes: [100mb, 1gb]
+workloads:
+  kmeans: { file: blobs.csv, args: { k: 4, max-iter: 20, tol: 0 } }
+  logreg: { file: classes.csv, args: { lr: 0.5, max-iter: 20, tol: 0 } }
+  wordcount: { file: words.txt }
+configurations:
+  B1: { drivers: [1] }
+  B2: { args: { sync: none } } # word counts need no synchronisation, so they run only here and in B1
+  F-allreduce: { workloads: [kmeans, logreg] }
+  F-ps: { workloads: [kmeans, logreg], args: { sync: parameter-server, staleness-bound: 1 } }
+  F-fedavg: { workloads: [kmeans, logreg], args: { sync: fedavg, local-steps: 5, max-iter: 4 } }

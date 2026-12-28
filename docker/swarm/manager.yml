@@ -1,0 +1,70 @@
+# The part of the stack that runs on the manager, outside Swarm: the NFS server, which needs
+# capabilities and the host's network, and one coordinator per job, whose exit code and output go
+# straight to the caller. Use it through docker/swarm/stack.sh.
+name: mdspark-swarm
+
+services:
+  nfs:
+    build: ../nfs
+    image: mdspark-nfs
+    init: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, DAC_READ_SEARCH, FOWNER, SETGID, SETUID, SYS_RESOURCE]
+    # With a published port, the server would not see the real address of its clients.
+    network_mode: host
+    environment:
+      NFS_BIND: ${NFS_ADDR:?}
+      NFS_PORT: ${NFS_PORT:?}
+      NFS_CLIENTS: ${NFS_CLIENTS:?}
+    volumes: ["nfs-data:/export"]
+
+  coordinator:
+    image: ghcr.io/ravindu56/mdspark-coordinator:${FRAMEWORK_TAG:?}
+    profiles: [job]
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [ranks]
+    environment:
+      MDSPARK_DRIVER_HOSTS: ${DRIVER_HOSTS:-}
+      MDSPARK_NODE: ${NODE:?}
+      MDSPARK_PREDICTOR_VERSION: ${PREDICTOR_TAG:?}
+      MDSPARK_DEPLOY_VERSION: ${DEPLOY_VERSION:?}
+      SPARK_DRIVER_MEMORY: ${DRIVER_HEAP_MIB:?}m
+      SLOTS_OVERRIDE: ${DRIVER_CPUS:?}
+      MDSPARK_COORDINATOR_MEMORY: ${COORDINATOR_HEAP_MIB:?}m
+      # A container on Swarm also has an interface that other hosts cannot reach. Open MPI must not
+      # use it, neither to start the ranks (PRTE) nor between them (BTL). UCX chooses its interfaces
+      # by itself, so it is left out.
+      PRTE_MCA_prte_if_include: ${SWARM_SUBNET:?}
+      OMPI_MCA_btl_tcp_if_include: ${SWARM_SUBNET}
+      OMPI_MCA_pml: ob1
+      OMPI_MCA_btl: self,tcp
+    volumes:
+      - ${INPUT_DIR:?}:/data/input:ro
+      - ${KEY_DIR:?}:/run/secrets/mdspark-ssh:ro
+      - shared:/data/shared
+      - results:/data/results
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: "${COORDINATOR_MEMORY_MIB:?}m" }
+
+networks:
+  ranks:
+    external: true
+    name: mdspark
+
+volumes:
+  nfs-data:
+  shared:
+    name: mdspark-shared-${NFS_ADDR}
+    driver_opts:
+      type: nfs
+      o: addr=${NFS_ADDR},port=${NFS_PORT},vers=4.0,soft,timeo=100
+      device: ":/shared"
+  results:
+    name: mdspark-results-${NFS_ADDR}
+    driver_opts:
+      type: nfs
+      o: addr=${NFS_ADDR},port=${NFS_PORT},vers=4.0,soft,timeo=100
+      device: ":/results"

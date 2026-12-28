@@ -2,7 +2,7 @@
 
 Deployment and experiment repository for MDSpark. It turns the published framework and predictor images into running clusters on **Docker/Swarm** (the evaluated EC6070 baseline) and **Kubernetes** (the extension track), and it runs the experiment grid. It contains no framework source code.
 
-> **Status: M2.** The compose stack for one host works, with NFS, the predictor stub and up to as many drivers as the machine can hold. Swarm, Kubernetes, monitoring and the experiment runner do not exist yet. The full design is in the [MDSpark base specification](https://github.com/Ravindu56/mdspark-framework/blob/main/docs/specs/mdspark-base-spec.md), §6 and §8.
+> **Status: M3 in progress.** The compose stack for one host works. The Swarm stack and the experiment runner are written but have not run on a cluster yet. Kubernetes and monitoring do not exist yet. The full design is in the [MDSpark base specification](https://github.com/Ravindu56/mdspark-framework/blob/main/docs/specs/mdspark-base-spec.md), §6 and §8.
 
 ## Where this repo fits
 
@@ -31,10 +31,13 @@ docker/compose/stack.sh down                      # add --volumes to delete the 
 
 All drivers share one machine here, so results are development runs only.
 
+## Swarm stack on several hosts
+
+See [docs/swarm.md](docs/swarm.md): preparing the hosts, `docker/swarm/stack.sh`, and running the experiment matrices with `experiments/run.py`.
+
 ## Planned layout
 
-Only `docker/compose`, `docker/nfs`, `datasets`, `contract` (the pinned C3 schema) and `bin` exist so far.
-
+`k8s` and `observability` do not exist yet. `contract` holds the pinned C3 schema, and `bin` the scripts for images and run records.
 
 ```text
 mdspark-deploy/
@@ -48,7 +51,7 @@ mdspark-deploy/
 ├── observability/       Prometheus scrape config, Grafana dashboards (contract C4)
 ├── experiments/
 │   ├── matrices/        experiment grids as YAML
-│   ├── run.sh           expands a matrix into job specs and submits them
+│   ├── run.py           expands a matrix into runs and carries them out
 │   └── results/         run records (git-ignored; archived per release)
 ├── datasets/            generators and checksums for synthetic datasets
 └── COMPATIBILITY.md
@@ -69,6 +72,8 @@ Images run `sshd` with a shared key and a non-root user, because Open MPI's `mpi
 
 ## Experiments
 
+`experiments/matrices/` holds the grids: `m3-smoke` (a test), `m3-scaling` and `m3-convergence`.
+
 Baselines: **B0** prototype (frozen tag), **B1** single-driver Spark, **B2** multi-driver without sync or prediction, **F** full MDSpark.
 
 Proposed grid: drivers {1, 2, 4, 8} × data {100 MB, 1 GB, 5 GB} × workload {WordCount, K-Means, LogReg} × sync {Allreduce, PS, FedAvg}, 3 repetitions each.
@@ -83,7 +88,7 @@ A run counts as valid only if:
 
 ## CI
 
-shellcheck, hadolint, `docker compose config`, the dataset checksums and the M2 gate. `helm lint` and kubeconform follow with the Helm chart.
+shellcheck, hadolint, a check of the stack files, the dataset checksums, tests of the experiment runner, and the M2 gate. `helm lint` and kubeconform follow with the Helm chart.
 
 ## Contributing
 

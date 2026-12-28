@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Summarises the valid, measured runs of an experiment, one row per configuration.
+
+    bin/summarize-records.py experiments/results/m3-scaling/runs.jsonl > summary.csv
+
+Every value is the median over the repetitions. Times also have their smallest and largest value.
+Pilots and failed runs are left out; invalid runs are left out and named on stderr. The metrics are
+those of the specification (§8). Speed-up compares the processing time with configuration B1 of the
+same workload and size.
+"""
+import argparse
+import csv
+import statistics
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import records
+
+
+def median(values):
+    values = [v for v in values if v is not None]
+    return statistics.median(values) if values else None
+
+
+def metrics(run):
+    timing, drivers, iterations = run["timing"], run["drivers"], run["iterations"]
+    spent = sum(i["total_ms"] for i in iterations)
+    waited = sum(i["sync_ms"] + i["barrier_wait_ms"] for i in iterations)
+    usage = [d["usage"] for d in drivers]
+    limits = [d["enforced"] for d in drivers]
+    return {
+        "total_s": timing["total_ms"] / 1000,
+        "processing_s": timing["processing_ms"] / 1000,
+        "startup_s": timing["startup_ms"] / 1000,
+        "load_s": None if timing["load_ms"] is None else timing["load_ms"] / 1000,
+        "iterations": run["result"]["iterations"],
+        "objective": run["result"]["objective"],
+        "sync_share": waited / spent if spent else None,
+        "throughput_mb_s": run["dataset"]["bytes"] / 1e6 / (timing["processing_ms"] / 1000),
+        "cpu_used_share": statistics.mean(
+            u["cpu_cores_mean"] / limit["cpu"] for u, limit in zip(usage, limits)
+        ),
+        "memory_peak_share": max(
+            u["memory_mib_peak"] / limit["memory_mib"] for u, limit in zip(usage, limits)
+        ),
+        "throttled_s": sum(u.get("cpu_throttled_ms") or 0 for u in usage) / 1000,
+    }
+
+
+def summarise(runs, min_hosts=1, datasets=None):
+    """Rows, and the reasons for which runs were left out."""
+    groups, rejected = defaultdict(list), []
+    for number, run in enumerate(runs, 1):
+        experiment = run.get("experiment")
+        if run.get("outcome") != "succeeded" or not experiment or experiment["pilot"]:
+            continue
+        errors = records.problems(run, datasets=datasets, min_hosts=min_hosts)
+        if errors:
+            rejected.append(f"line {number} ({experiment['id']}): {'; '.join(errors)}")
+        else:
+            groups[experiment["id"]].append(run)
+
+    rows = []
+    for name, group in groups.items():
+        # Written by experiments/run.py: experiment/configuration/workload/size/drivers
+        _, configuration, workload, size, _ = name.split("/")
+        values = [metrics(run) for run in group]
+        row = {
+            "configuration": configuration,
+            "workload": workload,
+            "size": size,
+            "drivers": len(group[0]["drivers"]),
+            "hosts": max(len({d["host"] for d in run["drivers"]}) for run in group),
+            "runs": len(group),
+        }
+        for metric in values[0]:
+            row[metric] = median(v[metric] for v in values)
+            if metric in ("total_s", "processing_s"):
+                row[f"{metric}_min"] = min(v[metric] for v in values)
+                row[f"{metric}_max"] = max(v[metric] for v in values)
+        versions = {(r["versions"]["framework_commit"], r["versions"]["deploy"]) for r in group}
+        row["versions"] = " ".join(sorted("+".join(v) for v in versions))
+        rows.append(row)
+
+    single = {
+        (r["workload"], r["size"]): r["processing_s"] for r in rows if r["configuration"] == "B1"
+    }
+    for row in rows:
+        base = single.get((row["workload"], row["size"]))
+        row["speedup"] = base / row["processing_s"] if base else None
+    order = ("workload", "size", "configuration", "drivers")
+    return sorted(rows, key=lambda r: tuple(r[k] for k in order)), rejected
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("records", type=Path)
+    parser.add_argument("--min-hosts", type=int, default=2, help="use 1 for development runs")
+    parser.add_argument("--datasets", type=Path, help="folder to compare checksums with")
+    args = parser.parse_args()
+    rows, rejected = summarise(records.read(args.records), args.min_hosts, args.datasets)
+    for reason in rejected:
+        print(f"left out: {reason}", file=sys.stderr)
+    if not rows:
+        sys.exit("no valid measured runs")
+    writer = csv.DictWriter(sys.stdout, fieldnames=rows[0].keys())
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k: round(v, 6) if isinstance(v, float) else v for k, v in row.items()})
+
+
+if __name__ == "__main__":
+    main()
