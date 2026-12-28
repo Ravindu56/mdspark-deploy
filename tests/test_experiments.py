@@ -109,6 +109,20 @@ class RunnerTest(unittest.TestCase):
             self.assertIn(f"/data/results/{r.allocation_file}", r.arguments())
         self.assertNotIn("--allocation", of["F-static/kmeans"].arguments())
 
+    def test_a_sample_is_stable_and_covers_the_grid(self):
+        training = matrix("m4-training")
+        runs = run.expand(training)
+        self.assertEqual([r.key for r in runs], [r.key for r in run.expand(training)])
+        self.assertEqual(len(runs), 60 + 60 + 27)
+        kmeans = [dict(zip(r.options[::2], r.options[1::2])) for r in runs if "/kmeans_" in r.key]
+        for option, values in (("--k", {"4", "16"}), ("--max-iter", {"10", "30"}),
+                               ("--sync", {"allreduce", "fedavg"})):
+            self.assertEqual({o[option] for o in kmeans}, values)
+        self.assertEqual(len({o["--input"] for o in kmeans}), 9)
+        self.assertEqual({r.deployment.cores for r in runs}, {1, 2, 4})
+        for r in runs:
+            self.assertGreater(r.deployment.cpus, r.deployment.cores)
+
     def test_finished_runs_are_skipped_and_failed_ones_on_request(self):
         runs = run.expand(matrix("m3-smoke"))
         attempts = [{"key": r.key, "repetition": r.repetition, "exit_code": code}
