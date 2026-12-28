@@ -13,7 +13,18 @@ if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=mdspark)$(doc
   exit 1
 fi
 work="$(mktemp -d)"
-trap '$stack down --volumes || true; rm -rf "$work"' EXIT
+finish() {
+  local status=$?
+  if [ "$status" != 0 ]; then
+    echo "the gate failed; state of the stack:" >&2
+    $stack compose ps -a >&2 || true
+    $stack compose logs --tail 40 nfs predictor driver >&2 || true
+    ss -ltn >&2 || true
+  fi
+  $stack down --volumes || true
+  rm -rf "$work"
+}
+trap finish EXIT
 
 INPUT_DIR="$work/input"
 export INPUT_DIR DRIVERS=4
