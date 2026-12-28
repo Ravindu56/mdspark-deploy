@@ -122,6 +122,13 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual((rows["F"]["speedup"], rows["F"]["speedup_equal_total"]), (2.0, 1.5))
         self.assertIsNone(rows["F-large"]["speedup_equal_total"])
 
+    def test_cached_data_on_disk_is_reported_for_the_worst_driver(self):
+        old, new = record("B1", 1, 1000.0), record("F", 1, 1000.0)
+        for driver, mib in zip(new["drivers"], (0, 700.5)):
+            driver["cache_on_disk_mib"] = mib
+        rows = summary.summarise([old, new])[0]
+        self.assertEqual([r["cache_on_disk_mib"] for r in rows], [None, 700.5])
+
     def test_runs_on_too_few_hosts_are_left_out(self):
         one_host = record("F", 1, 1000.0)
         for driver in one_host["drivers"]:

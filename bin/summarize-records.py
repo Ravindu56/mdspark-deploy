@@ -8,6 +8,10 @@ Pilots and failed runs are left out; invalid runs are left out and named on stde
 those of the specification (§8). `speedup` compares the processing time with configuration B1 of the
 same workload and size, and `speedup_equal_total` with the single driver (B1 or B1-...) that has as
 many CPUs and as much memory as all drivers of the row together.
+
+`cache_on_disk_mib` is the cached data that one driver had to keep on disk, for the driver with the
+most. Rows above 0 are named on stderr: these runs were short of memory, so a speed-up from them or
+against them is partly the effect of memory.
 """
 import argparse
 import csv
@@ -44,6 +48,10 @@ def metrics(run):
         ),
         "memory_peak_share": max(
             u["memory_mib_peak"] / limit["memory_mib"] for u, limit in zip(usage, limits)
+        ),
+        "cache_on_disk_mib": max(
+            (d["cache_on_disk_mib"] for d in drivers if d.get("cache_on_disk_mib") is not None),
+            default=None,
         ),
         "throttled_s": sum(u.get("cpu_throttled_ms") or 0 for u in usage) / 1000,
     }
@@ -112,6 +120,13 @@ def main():
     rows, rejected = summarise(records.read(args.records), args.min_hosts, args.datasets)
     for reason in rejected:
         print(f"left out: {reason}", file=sys.stderr)
+    for row in rows:
+        if row["cache_on_disk_mib"]:
+            print(
+                f"short of memory: {row['configuration']}/{row['workload']}/{row['size']}/"
+                f"{row['drivers']}d kept {row['cache_on_disk_mib']:.0f} MiB of its cache on disk",
+                file=sys.stderr,
+            )
     if not rows:
         sys.exit("no valid measured runs")
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0].keys())
