@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # The stack on several hosts. Run it on the Swarm manager:
-#   stack.sh up               starts the NFS server, the predictor and the drivers; also applies
-#                             changed settings to a running stack
-#   stack.sh check            compares the drivers' hosts: swap, clocks and network
+#   stack.sh up               starts the NFS server, the predictor and new drivers
+#   stack.sh check            checks every driver: swap limit, clock and network
 #   stack.sh run ARGS...      runs a job, for example: --workload wordcount --input ...
 #   stack.sh cat FILE         prints a file from the results, for example demo/runs.jsonl
 #   stack.sh results          prints the run records of all jobs
 #   stack.sh down             stops everything; keeps the results
-#   stack.sh config           checks the stack files
+#   stack.sh config           checks manager.yml
 #
 # Settings: DRIVERS (4), DRIVER_CPUS (2), DRIVER_MEMORY_MIB (1024), DRIVER_HEAP_MIB (half of that),
 # DRIVERS_PER_NODE (an even share), COORDINATOR_HEAP_MIB (512), INPUT_DIR (datasets/data),
@@ -30,11 +29,11 @@ export COORDINATOR_HEAP_MIB="${COORDINATOR_HEAP_MIB:-512}"
 export COORDINATOR_MEMORY_MIB="${COORDINATOR_MEMORY_MIB:-$((COORDINATOR_HEAP_MIB + 768))}"
 export INPUT_DIR="${INPUT_DIR:-$root/datasets/data}" KEY_DIR="$here/.key/job"
 export NFS_PORT="${NFS_PORT:-2049}" SWARM_SUBNET="${SWARM_SUBNET:-10.77.0.0/24}"
-stack=mdspark
+service=mdspark_driver
 
 fail() { echo "stack.sh: $*" >&2; exit 1; }
 manager() { docker compose --progress quiet -f "$here/manager.yml" "$@"; }
-running() { docker service ps -q --filter desired-state=running "${stack}_driver"; }
+running() { docker service ps -q --filter desired-state=running "$service"; }
 
 create_key() {
   if [ ! -f "$KEY_DIR/id" ]; then
@@ -65,22 +64,64 @@ set_hosts() {
   export DRIVER_HOSTS
 }
 
+# Not a stack file, because those cannot limit swap, and `docker service update` of Docker 29.10
+# ignores the option. Without a limit, Swarm permits as much swap as memory, and a driver over its
+# limit becomes slow instead of failing.
+create_drivers() {
+  local nfs
+  nfs="volume-driver=local,volume-opt=type=nfs"
+  nfs+=",\"volume-opt=o=addr=$NFS_ADDR,port=$NFS_PORT,vers=4.0,soft,timeo=100\""
+  # Reservations: Swarm places a driver only where this much is still free. A driver that failed
+  # stays down, or the next job would hide the failure.
+  docker service create --quiet --detach --name "$service" --no-resolve-image --init \
+    --cap-drop ALL --network mdspark --restart-condition none \
+    --replicas "$DRIVERS" --replicas-max-per-node "$DRIVERS_PER_NODE" \
+    --constraint 'node.labels.mdspark.driver == true' \
+    --limit-cpu "$DRIVER_CPUS" --reserve-cpu "$DRIVER_CPUS" \
+    --limit-memory "${DRIVER_MEMORY_MIB}m" --reserve-memory "${DRIVER_MEMORY_MIB}m" \
+    --memory-swap 0 \
+    --env 'MDSPARK_NODE={{.Node.Hostname}}' \
+    --env "MDSPARK_REQUESTED_CPU=$DRIVER_CPUS" \
+    --env "MDSPARK_REQUESTED_MEMORY_MIB=$DRIVER_MEMORY_MIB" \
+    --secret "source=$SSH_SECRET,target=/run/secrets/mdspark-ssh/id,mode=0444" \
+    --mount "type=volume,src=mdspark-shared-$NFS_ADDR,dst=/data/shared,volume-opt=device=:/shared,$nfs" \
+    --mount "type=volume,src=mdspark-results-$NFS_ADDR,dst=/data/results,volume-opt=device=:/results,$nfs" \
+    "ghcr.io/ravindu56/mdspark-driver:$FRAMEWORK_TAG" driver > /dev/null
+}
+
+remove_drivers() {
+  docker service inspect "$service" > /dev/null 2>&1 || return 0
+  docker service rm "$service" > /dev/null
+  # The nodes unmount the NFS volumes when their drivers are gone. Only then may the server stop.
+  for _ in $(seq 60); do
+    # The tasks of a removed service are found by its ID only, so look at the network instead.
+    [ -n "$(docker network inspect --verbose --format \
+      '{{range $name, $_ := .Services}}{{println $name}}{{end}}' mdspark | grep -Fx "$service")$(
+      docker ps -aq --filter "label=com.docker.swarm.service.name=$service")" ] || return 0
+    sleep 1
+  done
+  fail "the drivers did not stop"
+}
+
 wait_for_drivers() {
   local count=0 deadline=$((SECONDS + ${START_TIMEOUT:-180}))
   while [ "$SECONDS" -lt "$deadline" ]; do
-    # Only tasks with the current settings: an update replaces the drivers one after the other.
     count="$(docker service ps --filter desired-state=running --format '{{.CurrentState}}' \
-      "${stack}_driver" | grep -c '^Running' || true)"
-    case "$(docker service inspect --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}' \
-      "${stack}_driver")" in
-      updating) count=0 ;;
-      paused) break ;;
-    esac
+      "$service" | grep -c '^Running' || true)"
     [ "$count" != "$DRIVERS" ] || return 0
-    sleep 2
+    sleep 1
   done
-  docker service ps --no-trunc "${stack}_driver" >&2
+  docker service ps --no-trunc "$service" >&2
   fail "only $count of $DRIVERS drivers are running"
+}
+
+create_volumes() {
+  local name
+  for name in shared results; do
+    docker volume create --driver local --opt type=nfs --opt "device=:/$name" \
+      --opt "o=addr=$NFS_ADDR,port=$NFS_PORT,vers=4.0,soft,timeo=100" \
+      "mdspark-$name-$NFS_ADDR" > /dev/null
+  done
 }
 
 up() {
@@ -102,9 +143,11 @@ up() {
   [ "$(docker network inspect --format '{{(index .IPAM.Config 0).Subnet}}' mdspark)" = "$SWARM_SUBNET" ] ||
     fail "the network mdspark has another subnet than $SWARM_SUBNET"
 
-  manager up -d --build --wait nfs
+  create_volumes
+  remove_drivers
+  manager up -d --build --wait nfs predictor
   # Images are not in a registry: distribute.sh puts them on the nodes.
-  docker stack deploy --detach=true --resolve-image never -c "$here/stack.yml" "$stack"
+  create_drivers
   wait_for_drivers
   echo "$DRIVERS drivers run on $nodes nodes, at most $DRIVERS_PER_NODE on each"
 }
@@ -129,19 +172,9 @@ case "$command" in
   results) manager run --rm -T coordinator \
     find /data/results -name runs.jsonl -exec cat {} + < /dev/null ;;
   down)
-    docker stack rm "$stack"
-    # The nodes unmount the NFS volumes when their drivers are gone. Only then may the server stop.
-    for _ in $(seq 60); do
-      [ -n "$(docker ps -aq --filter "label=com.docker.stack.namespace=$stack")$(docker stack ps -q \
-        "$stack" 2> /dev/null)" ] || break
-      sleep 1
-    done
+    remove_drivers
     manager --profile job down --remove-orphans --timeout 10
     ;;
-  config)
-    export SSH_SECRET=example DRIVERS_PER_NODE="${DRIVERS_PER_NODE:-2}"
-    docker stack config -c "$here/stack.yml" > /dev/null
-    manager --profile job config --quiet
-    ;;
-  *) sed -n '2,17s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+  config) manager --profile job config --quiet ;;
+  *) sed -n '2,16s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac

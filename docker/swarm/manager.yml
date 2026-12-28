@@ -1,6 +1,7 @@
 # The part of the stack that runs on the manager, outside Swarm: the NFS server, which needs
-# capabilities and the host's network, and one coordinator per job, whose exit code and output go
-# straight to the caller. Use it through docker/swarm/stack.sh.
+# capabilities and the host's network, the predictor, and one coordinator per job, whose exit code
+# and output go straight to the caller. The drivers are a Swarm service, which stack.sh creates.
+# Use it through docker/swarm/stack.sh.
 name: mdspark-swarm
 
 services:
@@ -18,6 +19,16 @@ services:
       NFS_CLIENTS: ${NFS_CLIENTS:?}
     volumes: ["nfs-data:/export"]
 
+  predictor:
+    image: ghcr.io/ravindu56/mdspark-predictor:${PREDICTOR_TAG:?}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [ranks]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512m }
+
   coordinator:
     image: ghcr.io/ravindu56/mdspark-coordinator:${FRAMEWORK_TAG:?}
     profiles: [job]
@@ -28,7 +39,7 @@ services:
     environment:
       MDSPARK_DRIVER_HOSTS: ${DRIVER_HOSTS:-}
       MDSPARK_NODE: ${NODE:?}
-      MDSPARK_PREDICTOR_VERSION: ${PREDICTOR_TAG:?}
+      MDSPARK_PREDICTOR_VERSION: ${PREDICTOR_TAG}
       MDSPARK_DEPLOY_VERSION: ${DEPLOY_VERSION:?}
       SPARK_DRIVER_MEMORY: ${DRIVER_HEAP_MIB:?}m
       SLOTS_OVERRIDE: ${DRIVER_CPUS:?}
@@ -56,15 +67,6 @@ networks:
 
 volumes:
   nfs-data:
-  shared:
-    name: mdspark-shared-${NFS_ADDR}
-    driver_opts:
-      type: nfs
-      o: addr=${NFS_ADDR},port=${NFS_PORT},vers=4.0,soft,timeo=100
-      device: ":/shared"
-  results:
-    name: mdspark-results-${NFS_ADDR}
-    driver_opts:
-      type: nfs
-      o: addr=${NFS_ADDR},port=${NFS_PORT},vers=4.0,soft,timeo=100
-      device: ":/results"
+  # Created by stack.sh, with the options that the drivers use on the other nodes.
+  shared: { external: true, name: "mdspark-shared-${NFS_ADDR}" }
+  results: { external: true, name: "mdspark-results-${NFS_ADDR}" }

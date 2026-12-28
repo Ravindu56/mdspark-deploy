@@ -26,7 +26,11 @@ for host in "${hosts[@]}"; do
   fi
   node="$answer"
   nodes["$node"]=1
-  ask "awk '/^SwapTotal/ { print \$2 }' /proc/meminfo"; swap="$answer"
+  # The swap that this container may use on top of its memory, in bytes: cgroup v2, then v1. If
+  # neither file exists, the kernel sets no limit and the host's swap counts.
+  # shellcheck disable=SC2016
+  ask 'cd /sys/fs/cgroup; if [ -r memory.swap.max ]; then cat memory.swap.max; elif [ -r memory/memory.memsw.limit_in_bytes ]; then echo $(($(cat memory/memory.memsw.limit_in_bytes) - $(cat memory/memory.limit_in_bytes))); else awk "/^SwapTotal/ { print \$2 * 1024 }" /proc/meminfo; fi'
+  swap="$answer"
   best_trip=1000000 offset=0
   for _ in 1 2 3 4 5; do
     before="$(now_ms)"
@@ -40,9 +44,10 @@ for host in "${hosts[@]}"; do
   done
   echo exit >&"${remote[1]}"
   wait "$login" 2> /dev/null || true
-  echo "$host on $node: swap ${swap} kB, clock ${offset} ms from $MANAGER, answers in ${best_trip} ms"
+  echo "$host on $node: swap ${swap}, clock ${offset} ms from $MANAGER, answers in ${best_trip} ms"
   if [ "$swap" != 0 ]; then
-    echo "  swap must be off: sudo swapoff -a"; problems=$((problems + 1))
+    echo "  the driver may swap: this node needs Docker 29 or later, or no swap at all"
+    problems=$((problems + 1))
   fi
   if [ "${offset#-}" -gt "$max_offset_ms" ]; then
     echo "  the clocks differ by more than $max_offset_ms ms: is chrony running?"

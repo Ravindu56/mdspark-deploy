@@ -2,16 +2,15 @@
 
 A Docker Swarm of 2 or 3 machines. The drivers run as a Swarm service on the nodes that you choose. The manager also runs the NFS server and the coordinator of each job.
 
-> **Not run yet.** This stack was written before it was tried on a cluster. Start with [the smoke test](#first-run) and expect to debug.
+> **Tested on one node only.** The smoke test and failure drills passed on a Swarm with a single machine. The network and NFS between hosts are untested, so start with [the smoke test](#first-run).
 
 ## Prepare the hosts
 
 On every host, once:
 
-1. Install Docker Engine 25 or later, and `nfs-common` (Debian, Ubuntu). The kernel of each host mounts the NFS volumes.
-2. Switch swap off for the time of the experiments: `sudo swapoff -a`. Swarm cannot limit swap, and a driver that swaps becomes slow instead of failing.
-3. Install `chrony`, so that the clocks agree.
-4. Open these ports between the hosts, and to nobody else: 2377/tcp, 7946/tcp and udp, 4789/udp (Swarm) and 2049/tcp to the manager (NFS).
+1. Install Docker Engine 29 or later (older versions cannot limit the swap of a driver), and `nfs-common` (Debian, Ubuntu). The kernel of each host mounts the NFS volumes.
+2. Install `chrony`, so that the clocks agree.
+3. Open these ports between the hosts, and to nobody else: 2377/tcp, 7946/tcp and udp, 4789/udp (Swarm) and 2049/tcp to the manager (NFS).
 
 The NFS server trusts the addresses in `NFS_CLIENTS`, and traffic is not encrypted. Use it only in a network that you trust.
 
@@ -37,7 +36,7 @@ bin/build-images.sh
 docker/swarm/distribute.sh                                   # copies the driver image to the nodes
 python3 datasets/generate.py small datasets/data/small
 docker/swarm/stack.sh up
-docker/swarm/stack.sh check                                  # swap, clocks and SSH on every node
+docker/swarm/stack.sh check                                  # swap limit, clock and SSH of every driver
 ```
 
 `docker/swarm/stack.sh` without arguments lists all commands and settings.
@@ -73,6 +72,7 @@ The runner continues where it stopped if you start it again. It refuses to run w
 | `only N of M drivers are running` | The table above the message. "no suitable node" means too little free CPU or memory for the reservation, or a missing label |
 | A driver is rejected with a mount error | `nfs-common` on that node, port 2049, and `NFS_CLIENTS` |
 | `driver '...' did not answer` | Port 4789/udp between the hosts; `docker service logs mdspark_driver` |
+| `the driver may swap` | The Docker version of that node. A driver that swaps becomes slow instead of failing, so its memory limit means nothing |
 | The job starts but hangs in the first exchange | Open MPI uses a wrong interface: compare `SWARM_SUBNET` with `docker network inspect mdspark` |
 | `No such image` | `docker/swarm/distribute.sh` |
 | The log of one run | `experiments/results/<id>/logs/` |
