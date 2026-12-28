@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The gate of milestone M2: K-Means and logistic regression with 4 drivers on the compose stack, and
-# valid run records. Also runs a WordCount. It deletes the results of the stack at the end, so it
+# valid run records. Also runs a WordCount and `allocate`. It deletes the results of the stack at the end, so it
 # refuses to start while a stack exists.
 # PYTHON names an interpreter with the packages in requirements.txt.
 set -euo pipefail
@@ -41,6 +41,19 @@ job() { # workload, file, options
 job kmeans blobs.csv --k 4 --max-iter 20
 job logreg classes.csv --max-iter 20
 job wordcount words.txt
+
+echo "== allocate"
+$stack allocate --workload kmeans --k 4 --input /data/input/blobs.csv > "$work/allocation.json"
+cat "$work/allocation.json"
+# The predictor has no model yet, so the limits must be the static ones.
+"$python" - "$work/allocation.json" <<'PY'
+import json
+import sys
+
+allocation = json.load(open(sys.argv[1]))
+assert allocation["source"] == "fallback" and "503" in allocation["reason"], allocation
+assert (allocation["cpu"], allocation["memory_mib"]) == (2, 1024), allocation
+PY
 
 $stack results > "$work/runs.jsonl"
 "$python" bin/check-records.py "$work/runs.jsonl" --drivers 4 --succeeded 3 --datasets "$INPUT_DIR"
