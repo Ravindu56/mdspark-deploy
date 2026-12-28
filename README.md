@@ -2,7 +2,7 @@
 
 Deployment and experiment repository for MDSpark. It turns the published framework and predictor images into running clusters on **Docker/Swarm** (the evaluated EC6070 baseline) and **Kubernetes** (the extension track), and it runs the experiment grid. It contains no framework source code.
 
-> **Status: specification only.** Development starts after the Python prototype ([Multi-diver-spark-architecture-prototype](https://github.com/Ravindu56/Multi-diver-spark-architecture-prototype)) is finished and tagged. The full design lives in the [MDSpark base specification](https://github.com/Ravindu56/mdspark-framework/blob/main/docs/specs/mdspark-base-spec.md), §6 and §8.
+> **Status: M2.** The compose stack for one host works, with NFS, the predictor stub and up to as many drivers as the machine can hold. Swarm, Kubernetes, monitoring and the experiment runner do not exist yet. The full design is in the [MDSpark base specification](https://github.com/Ravindu56/mdspark-framework/blob/main/docs/specs/mdspark-base-spec.md), §6 and §8.
 
 ## Where this repo fits
 
@@ -14,7 +14,27 @@ Deployment and experiment repository for MDSpark. It turns the published framewo
 
 This repo consumes images and contracts; it never imports framework code. `COMPATIBILITY.md` lists every tested framework × predictor × deploy version combination.
 
+## Compose stack on one host
+
+Needs Linux with Docker Compose, and about 5 GB of free memory for 4 drivers. Images are not published yet, so they are built from source, which needs JDK 25 and sbt.
+
+```bash
+bin/build-images.sh                               # the versions in versions.env
+python3 datasets/generate.py small datasets/data
+docker/compose/stack.sh up
+docker/compose/stack.sh run --workload kmeans --k 4 --input /data/input/blobs.csv --output /data/results/demo
+docker/compose/stack.sh results                   # run records (contract C3)
+docker/compose/stack.sh down                      # add --volumes to delete the results too
+```
+
+`docker/compose/stack.sh` without arguments lists the settings. `docker/compose/gate.sh` runs the gate of milestone M2 on a stack of its own. Partitions and results are on an NFS server that runs in a container; the kernel of the host mounts it through port 12049 on `127.0.0.1`.
+
+All drivers share one machine here, so results are development runs only.
+
 ## Planned layout
+
+Only `docker/compose`, `docker/nfs`, `datasets`, `contract` (the pinned C3 schema) and `bin` exist so far.
+
 
 ```text
 mdspark-deploy/
@@ -63,7 +83,7 @@ A run counts as valid only if:
 
 ## CI
 
-hadolint, `docker compose config` validation, `helm lint` + `helm template | kubeconform`, and a smoke job that runs a 2-driver WordCount on the compose stack.
+shellcheck, hadolint, `docker compose config`, the dataset checksums and the M2 gate. `helm lint` and kubeconform follow with the Helm chart.
 
 ## Contributing
 
