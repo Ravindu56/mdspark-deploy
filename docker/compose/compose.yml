@@ -33,8 +33,6 @@ services:
   driver:
     <<: *rank
     image: ghcr.io/ravindu56/mdspark-driver:${FRAMEWORK_TAG:?}
-    depends_on:
-      nfs: { condition: service_healthy }
     environment:
       MDSPARK_NODE: ${NODE:?}
       MDSPARK_REQUESTED_CPU: ${DRIVER_CPUS:?}

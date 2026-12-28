@@ -38,7 +38,9 @@ case "$command" in
       mv "$KEY_DIR.new" "$KEY_DIR"
     fi
     compose up -d --build --wait nfs predictor
-    compose up -d driver
+    # Creating a driver mounts the NFS volumes, so the server must run by now. Some versions of
+    # Compose would create it again here without --no-deps.
+    compose up -d --no-deps driver
     ;;
   run) compose run --rm -T coordinator coordinator run "$@" < /dev/null ;;
   results) compose run --rm -T coordinator \
